@@ -588,12 +588,16 @@ CLI application with the following modules:
   server's own `current` flag (`artCurrentUrl`), *not* from comparing `artTrack.coverart_url`:
   the endpoint offers the in-use cover through `resize_cover_art_url()` at the chapter size, so
   a Shazam URL saved at 400px arrives as the 600px one and a raw string compare marks nothing.
-  Live page state outranks saved state in three places, all for the same reason -- the panel is
-  the surface where the two most often differ: `showArtwork()` restores an unsaved pick instead of
-  requesting the (pre-pick) server composite; `loadAlternates()` adopts the server's `current`
-  flag only when the track has no pick; and the *search* is run on the artist/title the page
-  passes, since correcting a misidentification and fixing its cover is one workflow and the stale
-  name would offer covers for the song being corrected away.
+  **Art follows the names on the page, saved or not.** `artQuery()` sends each track's live
+  artist/title (`new=1` instead of an index for a row not saved yet, `auto=1` for an unsaved
+  Automatic), and both servers answer with what a save would give: a renamed track drops its
+  Shazam URL unless it is pinned. So naming a track is what looks its art up. A live run sends
+  the index alone. The dialog's search box holds those names; other words go as `q`.
+  The large picture is hidden until it has loaded, with `#art-state` saying looking / nothing
+  found / unreachable, so the browser's broken image never shows; the inspector says the same
+  through `artStatus()`. In the Rust editor a 404 is every source answering no and a 503 is one
+  that couldn't be asked, which is never cached as "artless"; `retry` forgets a cached no.
+  Python's server ignores `retry` and still caches an offline miss.
   A pick sets `coverart_url` (the artwork cache's key, so it regenerates on its own) plus a
   client-only `_art` flag, which is both why the save payload includes the URL at all — sending
   it for every row would re-pin art `apply_track_edit()` means to drop — and why every
@@ -605,9 +609,9 @@ CLI application with the following modules:
   disagree: the list showed the server composite and the rest drew `coverart_url`, which a
   track whose art came from further down the waterfall doesn't have (10 of 64 on the 09-28 set),
   so it had art in the list and a gradient everywhere else. `artFor()` is two CSS layers, the
-  source cover (`/api/artwork/source?index=N&v=artVersion`) over the track's gradient: still
+  source cover (`/api/artwork/source`, see `artQuery()`) over the track's gradient: still
   loading, or a 404 for no art anywhere, paints nothing and the gradient shows through, so the
-  page keeps no load state. An unsaved pick (`_art`) shows the raw choice instead. The composite,
+  thumbs keep no load state. An unsaved pick (`_art`) shows the raw choice instead. The composite,
   with its lower-third, is shown only in the artwork panel, which previews what Embed writes.
   `S.artVersion` is bumped by every save **and** every `load()`, since after a reload an index
   can name another track. Measured: one request per track across all four surfaces despite
@@ -791,8 +795,8 @@ CLI application with the following modules:
     gradient.
 - Inline editing is `S.editing` (a track object, plus `S.editField`, the cell that was clicked)
   rather than DOM surgery. **Escape cancels.** From the keyboard (`S.editSelect`) the field's
-  text starts selected, and Enter selects the next field's, so typing replaces the name; Enter
-  and Escape hand focus back to the row.
+  text starts selected, and Enter selects the title's, so typing replaces the name. Enter in the
+  title commits, except in a row being added, which goes on to its start; Enter and Escape hand focus back to the row.
   It used to commit: the old Escape rebuilt the list, Chrome fires `focusout` when the focused
   input is removed, and the commit-on-leave handler then saved what had been typed.
 - **Dialogs (#61).** Every dialog is a native `<dialog>` opened with `showModal()`, which gives

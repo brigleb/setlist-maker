@@ -9,6 +9,7 @@ import { render, save } from "./main.js";
 import { keepFocus, sheet } from "./dialog.js";
 import { startOf } from "./edits.js";
 import { selectTrack } from "./grid.js";
+import { renderInspector } from "./inspector.js";
 
 // Generate visible rows first: 60-track sets are network-bound on a miss.
 // One observer for every thumb; whenVisible() returns the unsubscribe a
@@ -49,35 +50,40 @@ export let artProbeSeq = 0;   // orders overlapping paste-a-URL probes; see useT
 
 export function setPickNote(url) {
   artNote.textContent = url
-    ? "Chosen — Save to apply it to the chapter image."
-    : "Back to automatic — Save to look the artwork up again.";
+    ? "Chosen — Save to keep it."
+    : "Found automatically — Save to keep it.";
   artNote.hidden = false;
 }
 
-// Which tracks have artwork to curate: the same rule as the list's thumb and
-// the inspector's button -- saved (so the server can answer for its index)
-// and named. Rejected tracks are left out of the chapters, so out of the walk.
-export const hasArtwork = t => t.index !== undefined && t.index !== null && !!(t.artist || t.title);
+// Which tracks have artwork to curate: the named ones, saved or not (a live
+// run's names can still change, so only its saved ones). Rejected tracks are
+// left out of the chapters, so out of the walk.
+const isSaved = t => t.index !== undefined && t.index !== null;
+export const hasArtwork = t => !!(t.artist || t.title) && (isSaved(t) || !S.liveMode);
 const walkable = t => hasArtwork(t) && !t.rejected;
+
+// Every way into the dialog comes here. Clicking the picture while a name is
+// still being typed commits it first (the fields commit on losing focus), so
+// the check is made now rather than when the button was drawn.
+export function openArtwork(t) {
+  if (hasArtwork(t)) showArtwork(t);
+  else toast("Name this track first, then its artwork is looked up");
+}
 
 export function showArtwork(t, opts) {
   artTrack = t;
   artUrlEl.value = "";
   if (t._art) {
-    // An unsaved pick has to survive closing and reopening the panel. The
-    // server composite is still built from saved state, so showing it here
-    // would contradict the row's own thumb and quietly re-mark the replaced
-    // cover as the one in use.
+    // An unsaved pick has to survive closing and reopening the panel, and
+    // outranks the server's idea of the cover in use.
     artCurrentUrl = t.coverart_url || null;
-    overlayImg.hidden = !t.coverart_url;
-    if (t.coverart_url) overlayImg.src = artSrc(t.coverart_url);
     setPickNote(t.coverart_url);
   } else {
     artCurrentUrl = null;
-    overlayImg.hidden = false;
-    overlayImg.src = "/api/artwork?index=" + t.index + "&v=" + S.artVersion + liveKey(t);
     artNote.hidden = true;
   }
+  showLarge(t);
+  artSearch.value = searchText(t);
   const i = S.tracks.indexOf(t);
   document.getElementById("art-title").textContent = trackName(t);
   document.getElementById("art-sub").textContent = (i < 0 ? "" : "Track " + (i + 1) + " · ")
@@ -96,6 +102,97 @@ export function showArtwork(t, opts) {
   else loadAlternates(t);
   if (!artDialog.open) artDialog.showModal();
 }
+// The big picture. It says which of the three it is while there's nothing to
+// show: still looking, nothing found, or nobody could be asked. The <img> is
+// only visible once it has loaded, so it is never the browser's broken image.
+const artState = document.getElementById("art-state");
+function largeState(text) {
+  overlayImg.hidden = true;
+  artState.hidden = false;
+  artState.replaceChildren(text === LOOKING ? icon("loader", "spin") : icon("image"), el("span", null, text));
+}
+const LOOKING = "Looking for artwork…";
+const NOTHING = "No artwork found. Pick one, search again, or upload your own.";
+const UNREACHABLE = "Nothing found, but not every artwork source could be reached. Search again to retry.";
+function showLarge(t) {
+  largeState(LOOKING);
+  const url = t._art && t.coverart_url ? artSrc(t.coverart_url) : "/api/artwork" + artQuery(t);
+  if (overlayImg.getAttribute("src") === url && overlayImg.complete && overlayImg.naturalWidth) shown();
+  else overlayImg.src = url;
+}
+function shown() {
+  overlayImg.hidden = false;
+  artState.hidden = true;
+}
+overlayImg.addEventListener("load", shown);
+overlayImg.addEventListener("error", async () => {
+  const t = artTrack, url = overlayImg.getAttribute("src");
+  if (!t || !url) return;
+  const why = url.startsWith("/api/artwork?") ? await missing(url) : "none";
+  if (t !== artTrack || overlayImg.getAttribute("src") !== url) return;
+  largeState(why === "unreachable" ? UNREACHABLE : NOTHING);
+});
+
+// ---- is there art? ----
+// A CSS background can't say it failed, so the inspector asks here: "looking",
+// "none", "unreachable", or null for found (or nothing to say yet). Keyed by
+// the picture's own URL, which changes with everything that could change the
+// answer; the browser shares one request between this and the thumbs.
+const artStates = new Map();
+export function artStatus(t) {
+  if (S.liveMode || !hasArtwork(t) || (t._art && t.coverart_url)) return null;
+  const url = "/api/artwork/source" + artQuery(t);
+  if (!artStates.has(url)) {
+    artStates.set(url, null);
+    const settle = state => { artStates.set(url, state); renderInspector(); };
+    // Cached art arrives at once; saying "looking" for those would only flicker.
+    const slow = setTimeout(() => settle("looking"), 300);
+    const img = new Image();
+    img.onload = () => { clearTimeout(slow); if (artStates.get(url)) settle(null); };
+    img.onerror = async () => { const why = await missing(url); clearTimeout(slow); settle(why); };
+    img.src = url;
+  }
+  return artStates.get(url);
+}
+// Why a picture didn't load, which only the status says: 404 is every source
+// answering no, anything else is worth another try.
+async function missing(url) {
+  try {
+    return (await fetch(url)).status === 404 ? "none" : "unreachable";
+  } catch (e) { return "unreachable"; }
+}
+
+// Look again for a track that had none: a new URL, so every picture of it asks
+// again, and `retry`, so the server forgets that it found nothing.
+const retries = new WeakMap();
+export function retryArtwork(t) {
+  const was = retries.get(t);
+  retries.set(t, { n: (was ? was.n : 0) + 1, v: S.artVersion });
+  render();
+  if (t === artTrack) showLarge(t);
+}
+// Back online: whatever couldn't be looked up is asked for again.
+window.addEventListener("online", () => {
+  if (S.liveMode || !S.tracks.length) return;
+  S.artVersion++;
+  render();
+  if (artTrack && !overlayImg.naturalWidth) showLarge(artTrack);
+});
+
+// ---- the search box ----
+// Holds the track's own names, and searches for whatever it's changed to.
+const artSearch = document.getElementById("art-q");
+const searchText = t => [t.artist, t.title].filter(Boolean).join(" ");
+function searchAgain() {
+  const t = artTrack, typed = artSearch.value.trim();
+  if (!t) return;
+  if (!typed) artSearch.value = searchText(t);
+  const own = !typed || typed === searchText(t);
+  loadAlternates(t, { retry: true, q: own ? "" : typed });
+  if (own && !(t._art && t.coverart_url) && !overlayImg.naturalWidth) retryArtwork(t);
+}
+document.getElementById("art-search").addEventListener("submit", e => { e.preventDefault(); searchAgain(); });
+
 let altTimer = null;
 // The lookup for the track on show. Leaving that track aborts it: the browser
 // allows six connections to this server, and lookups left queued behind the
@@ -134,7 +231,7 @@ export function closeArtwork() {
 artDialog.addEventListener("close", () => {
   clearTimeout(altTimer);
   if (altAbort) altAbort.abort();
-  overlayImg.src = "";
+  overlayImg.removeAttribute("src");
   artGrid.replaceChildren();
   artTrack = null;
   artProbeSeq++;
@@ -200,7 +297,7 @@ artCoverBtn.onclick = () => { if (artTrack) setEpisodeCover(artTrack, !artTrack.
 // Lazy and per-track: the server asks every source here instead of stopping
 // at the first that answers, so this costs a handful of third-party requests
 // and must never run for a track the user did not open.
-export async function loadAlternates(t) {
+export async function loadAlternates(t, { retry = false, q = "" } = {}) {
   artGrid.innerHTML = '<div class="status">Searching iTunes, Deezer and Cover Art Archive…</div>';
   if (altAbort) altAbort.abort();
   const ctl = altAbort = new AbortController();
@@ -211,9 +308,8 @@ export async function loadAlternates(t) {
     // The live artist/title, not the saved ones: correcting a bad
     // identification and then fixing its cover is one workflow, and searching
     // the stale name would offer covers for the song being corrected away.
-    const query = "/api/artwork/options?index=" + t.index
-      + "&artist=" + encodeURIComponent(t.artist || "")
-      + "&title=" + encodeURIComponent(t.title || "");
+    const query = "/api/artwork/options" + artQuery(t)
+      + (retry ? "&retry=1" : "") + (q ? "&q=" + encodeURIComponent(q) : "");
     const r = await fetch(query, { signal: ctl.signal });
     if (!r.ok) {
       // A refusal is an answer, not a network failure: say what it was. Only a plain-text
@@ -242,7 +338,7 @@ export async function loadAlternates(t) {
     // second one is worth retrying.
     artGrid.innerHTML = failed
       ? '<div class="status">Could not reach the artwork sources.</div>'
-      : '<div class="status">No alternates found for this track.</div>';
+      : '<div class="status">Nothing found. Try other words in the search box.</div>';
     return;
   }
   artGrid.innerHTML = "";
@@ -300,8 +396,7 @@ export function chooseArtwork(url) {
   artTrack._art = true;
   artCurrentUrl = url || null;
   setDirty(true);
-  overlayImg.hidden = !url;
-  if (url) overlayImg.src = artSrc(url);
+  showLarge(artTrack);
   setPickNote(url);
   markCurrentAlt();
   render();
@@ -327,20 +422,29 @@ export function artSrc(url) {
 // panel, which previews what Embed writes. Two layers, the cover over the
 // track's gradient: a cover still loading, or a 404 (no art anywhere), paints
 // nothing and the gradient shows through, so there is no load state to keep.
-// Keyed by saved state like the composite, so S.artVersion (bumped by every
-// save and load) is what makes it fetch again. `near` false gives just the
+// It is keyed by the names on the page, saved or not (artQuery below), so
+// naming a track is what looks its art up. `near` false gives just the
 // gradient, for a list row not yet scrolled near the viewport.
 export function artFor(t, i, near = true) {
   const grad = GRADS[i % GRADS.length];
-  if (t._art) {
-    // Picked in this session and not saved yet: the server still has the old
-    // art, so show the raw choice. "Automatic" has no URL until the save.
-    return t.coverart_url ? cssUrl(artSrc(t.coverart_url)) + ", " + grad : grad;
-  }
-  // 0 is a real index; an unsaved inserted row has none.
-  const saved = t.index !== undefined && t.index !== null;
-  if (!near || !saved || !(t.artist || t.title)) return grad;
-  return cssUrl("/api/artwork/source?index=" + t.index + "&v=" + S.artVersion + liveKey(t)) + ", " + grad;
+  if (t._art && t.coverart_url) return cssUrl(artSrc(t.coverart_url)) + ", " + grad;  // picked, not saved yet
+  if (!near || !hasArtwork(t)) return grad;
+  return cssUrl("/api/artwork/source" + artQuery(t)) + ", " + grad;
+}
+
+// Which art to ask for. The names are the page's, and the server answers with
+// what a save would give them: a renamed track drops its old cover. A row
+// added in this session has no index. `auto` is the picker's Automatic, not
+// saved yet: ignore the URL that is. S.artVersion, bumped by every save and
+// load, makes the browser ask again after either.
+function artQuery(t) {
+  const v = "&v=" + S.artVersion;
+  if (S.liveMode) return "?index=" + t.index + v + liveKey(t);
+  const again = retries.get(t);
+  return "?" + (isSaved(t) ? "index=" + t.index : "new=1")
+    + "&artist=" + encodeURIComponent(t.artist || "") + "&title=" + encodeURIComponent(t.title || "")
+    + (t._art && !t.coverart_url ? "&auto=1" : "")
+    + (again && again.v === S.artVersion ? "&retry=" + again.n : "") + v;
 }
 
 // During a live run the page re-reads the list after every sample, and a newly
@@ -352,7 +456,6 @@ export function artFor(t, i, near = true) {
 // page. The names and URL in `k` make a track renamed in place ask again. The
 // editor needs neither: load() and save bump artVersion whenever indices move.
 function liveKey(t) {
-  if (!S.liveMode) return "";
   let h = 0x811c9dc5;  // FNV-1a
   for (const c of [t.artist, t.title, t.coverart_url].join("\0")) {
     h = Math.imul(h ^ c.codePointAt(0), 0x01000193);

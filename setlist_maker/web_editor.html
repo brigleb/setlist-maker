@@ -190,14 +190,18 @@
     </div>
     <div id="art-body">
       <div id="art-left">
-        <img id="artwork-large" alt="Chapter artwork preview">
+        <div id="art-frame"><img id="artwork-large" alt="Chapter artwork preview" hidden><div id="art-state" role="status"></div></div>
         <div id="art-left-foot">
           <button id="art-cover" class="artbtn" type="button"><svg class="ic" aria-hidden="true"><use href="#i-star"/></svg><span>Episode cover</span></button>
           <div id="artwork-note" hidden></div>
         </div>
       </div>
       <div id="art-right">
-        <div id="art-right-head">Other artwork <span>← → to browse, Enter to use</span></div>
+        <form id="art-search">
+          <input id="art-q" type="search" aria-label="Search for artwork" placeholder="Artist and title" autocomplete="off" spellcheck="false">
+          <button class="artbtn" type="submit" title="Ask iTunes, Deezer and Cover Art Archive again"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>Search again</button>
+        </form>
+        <div id="art-right-head">Artwork found <span>← → to browse, Enter to use</span></div>
         <div id="artwork-grid" role="group" aria-label="Artwork candidates"></div>
         <div id="artwork-url">
           <input id="art-url" type="url" placeholder="…or paste an image URL" aria-label="Cover art URL">

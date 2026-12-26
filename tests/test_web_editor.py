@@ -33,6 +33,41 @@ def test_every_element_lookup_exists():
             assert name in ids, f"{f.name} looks up #{name}, which the page does not have"
 
 
+def test_art_is_asked_for_by_the_names_on_the_page():
+    """The page's unsaved names decide the art, as a save would (artwork.js artQuery)."""
+    from urllib.parse import parse_qs
+
+    from setlist_maker.tracklist import Track
+    from setlist_maker.web_editor import _Handler
+
+    def shown(track: Track, query: str) -> Track:
+        return _Handler._as_shown(track, parse_qs(query, keep_blank_values=True))
+
+    saved = Track(timestamp=5, artist="A", title="T", coverart_url="http://x/a.jpg")
+    assert shown(saved, "index=0").coverart_url == "http://x/a.jpg"
+    assert shown(saved, "artist=A&title=T").coverart_url == "http://x/a.jpg"
+    renamed = shown(saved, "artist=B&title=T")
+    assert (renamed.artist, renamed.coverart_url) == ("B", None)
+    assert shown(saved, "artist=A&title=T&auto=1").coverart_url is None
+    assert shown(saved, "artist=&title=").is_unidentified
+    saved.artwork_pinned = True
+    assert shown(saved, "artist=B&title=T").coverart_url == "http://x/a.jpg"
+    assert saved.artist == "A"
+
+
+def test_an_inserted_row_keeps_its_picked_cover_and_star():
+    from setlist_maker.tracklist import Track, Tracklist
+    from setlist_maker.web_editor import apply_edits
+
+    first = Track(timestamp=0, artist="A", title="T", is_episode_cover=True)
+    tl = Tracklist(tracks=[first], source_file="set.mp3")
+    row = {"artist": "B", "title": "U", "timestamp": 9, "episode_cover": True}
+    apply_edits(tl, [{**row, "coverart_url": "http://x/b.jpg"}], None)
+    first, new = tl.tracks
+    assert (new.coverart_url, new.artwork_pinned) == ("http://x/b.jpg", True)
+    assert new.is_episode_cover and not first.is_episode_cover
+
+
 def test_page_wiring():
     """Substring-level guards for decisions a refactor could silently undo."""
     src = _page_source()
@@ -45,9 +80,9 @@ def test_page_wiring():
         "/api/done",
         "/api/audio",
         "/api/probes",
-        "/api/artwork?index=",
-        "/api/artwork/options?index=",
-        "/api/artwork/source?index=",
+        '"/api/artwork"',
+        '"/api/artwork/options"',
+        '"/api/artwork/source"',
     ):
         assert endpoint in src
     for element_id in (
@@ -105,8 +140,10 @@ def test_page_wiring():
     assert "pt.style.background =" not in src and "style=${{ backgroundImage: bg }}" in src
     # A row's thumb stops observing when it unmounts, or every edit would leak one.
     assert "return () => { artObserver.unobserve(node)" in src
-    # 0 is a real index; an unsaved row has none and must not request art.
-    assert "t.index !== undefined && t.index !== null" in src
+    # 0 is a real index; an unsaved row has none and asks by its names alone.
+    assert "t.index !== undefined && t.index !== null" in src and '"new=1"' in src
+    # Never the browser's broken-image icon: the picture shows once it has loaded.
+    assert 'overlayImg.addEventListener("error"' in src and 'id="art-state"' in html
     # Dialogs are native <dialog>s opened modally (#61): the browser traps focus
     # and handles Escape. The keyboard map stands down while one is open, and
     # the page asks its questions in-app, never with the browser's dialogs.

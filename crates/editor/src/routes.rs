@@ -9,7 +9,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use hindsight_core::artwork::image::chapter_jpeg;
-use hindsight_core::artwork::{CHAPTER_IMAGE_SIZE, resize_cover_art_url};
+use hindsight_core::artwork::{CHAPTER_IMAGE_SIZE, Lookup, resize_cover_art_url};
 use hindsight_core::audio::peaks::peaks_for;
 use hindsight_core::chapters::{self, Episode};
 use hindsight_core::model::episode::{clean_tag, episode_tags_in, save_episode_tags_in};
@@ -85,6 +85,15 @@ struct Current {
     tracklist_path: PathBuf,
     audio: Option<PathBuf>,
     tracklist: Tracklist,
+}
+
+/// What an artwork request asks about: the names, the URL a save would keep, and where the
+/// set's uploads are.
+struct ArtQuery {
+    artist: String,
+    title: String,
+    url: Option<String>,
+    uploads: PathBuf,
 }
 
 impl Editor {
@@ -299,19 +308,50 @@ impl Editor {
         }
     }
 
-    /// `?index=N` as a track, or the 404 itself: a bad or out-of-range index, and an
-    /// unidentified track, which the embed skips too. Shared by the artwork routes, so they
-    /// answer for the same tracks.
-    fn track_for_query(&self, req: &Request) -> Result<(Track, PathBuf), Reply> {
-        let (track, dir) = self.saved_track_for_query(req)?;
-        if track.is_unidentified() {
+    /// The track an artwork request is about, as the page shows it now, or the refusal itself.
+    ///
+    /// The page sends the names it's showing, which may not be saved, and gets the art a save
+    /// would give them: a correction drops the Shazam URL, which described the old name, unless
+    /// the user pinned it (`apply_track_edit`); `auto` is the picker's Automatic, which drops
+    /// even that. A row not saved yet has names and no `index`. A live page sends no names.
+    fn art_query(&self, req: &Request) -> Result<ArtQuery, Reply> {
+        let named = |k: &str| req.param(k).map(|v| v.trim().to_string());
+        let (artist, title) = (named("artist"), named("title"));
+        let saved = if req.param("index").is_some() || (artist.is_none() && title.is_none()) {
+            Some(self.saved_track_for_query(req)?)
+        } else {
+            None
+        };
+        let uploads = match &saved {
+            Some((_, dir)) => dir.clone(),
+            None => {
+                let current = self
+                    .current()
+                    .ok_or_else(|| Reply::status(404, "no set is open"))?;
+                artwork_dir_for(&current.tracklist_path)
+            }
+        };
+        let track = saved.map(|(t, _)| t);
+        let was = |f: fn(&Track) -> &String| track.as_ref().map(f).cloned().unwrap_or_default();
+        let (old_artist, old_title) = (was(|t| &t.artist), was(|t| &t.title));
+        let artist = artist.unwrap_or_else(|| old_artist.clone());
+        let title = title.unwrap_or_else(|| old_title.clone());
+        if artist.is_empty() && title.is_empty() {
             return Err(Reply::status(404, "track is unidentified"));
         }
-        Ok((track, dir))
+        let same = artist == old_artist && title == old_title;
+        let url = track
+            .filter(|t| req.param("auto").is_none() && (same || t.artwork_pinned))
+            .and_then(|t| t.coverart_url);
+        Ok(ArtQuery {
+            artist,
+            title,
+            url,
+            uploads,
+        })
     }
 
-    /// `track_for_query` without its refusal of an unidentified track, for the one endpoint
-    /// that can answer for one: the picker searches the names the page sends.
+    /// `?index=N` as the track saved there, or the 404 itself.
     fn saved_track_for_query(&self, req: &Request) -> Result<(Track, PathBuf), Reply> {
         let index: usize = req
             .param("index")
@@ -339,23 +379,28 @@ impl Editor {
     }
 
     /// The cover as found (`plain` false), or as the embed will write it: centre-cropped,
-    /// resized and compressed (`plain`, the artwork panel's preview). Keyed by saved state,
-    /// since that's what the embed reads.
+    /// resized and compressed (`plain`, the artwork panel's preview). A 404 is every source
+    /// saying no; a 503 is one that couldn't be asked. `retry` asks again after a 404.
     fn artwork(&self, req: &Request, plain: bool) -> Reply {
-        let (track, uploads) = match self.track_for_query(req) {
-            Ok(t) => t,
+        let q = match self.art_query(req) {
+            Ok(q) => q,
             Err(reply) => return reply,
         };
-        let found = self.config.artwork.source_artwork(
-            &track.artist,
-            &track.title,
-            track.coverart_url.as_deref(),
-            Some(&uploads),
-        );
+        let (cache, url) = (&self.config.artwork, q.url.as_deref());
+        if req.param("retry").is_some() {
+            cache.forget_artless(&q.artist, &q.title, url);
+        }
+        let found = match cache.look_up(&q.artist, &q.title, url, Some(&q.uploads)) {
+            Lookup::Found(data) => data,
+            Lookup::Nothing => return Reply::status(404, "no artwork found"),
+            Lookup::Unreachable => {
+                return Reply::status(503, "could not reach the artwork sources");
+            }
+        };
         let data = if plain {
-            found.as_deref().and_then(chapter_jpeg)
+            chapter_jpeg(&found)
         } else {
-            found
+            Some(found)
         };
         match data {
             Some(data) => {
@@ -365,29 +410,16 @@ impl Editor {
         }
     }
 
-    /// The covers one track could use. Searches the names the page passes (what the user is
-    /// looking at, maybe a correction not yet saved), falling back to the saved ones; the one
-    /// in use comes first, at the size the embed would fetch it.
+    /// The covers one track could use, the one in use first, at the size the embed would fetch
+    /// it. Searches the names the page shows, or `q` when the user typed their own search;
+    /// `retry` asks the sources again rather than the cache.
     fn artwork_options(&self, req: &Request) -> Reply {
-        // Not `track_for_query`: a track Shazam left unidentified and the user has just named
-        // is still unidentified on disk until a save, and refusing it left the picker with
-        // nothing to show for exactly the tracks that most need a cover.
-        let (track, _) = match self.saved_track_for_query(req) {
-            Ok(t) => t,
+        let q = match self.art_query(req) {
+            Ok(q) => q,
             Err(reply) => return reply,
         };
-        let pick = |k: &str, saved: &str| {
-            req.param(k)
-                .map(|v| v.trim().to_string())
-                .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| saved.trim().to_string())
-        };
-        let (artist, title) = (pick("artist", &track.artist), pick("title", &track.title));
-        if artist.is_empty() && title.is_empty() {
-            return Reply::status(404, "track is unidentified");
-        }
-        let in_use = track
-            .coverart_url
+        let in_use = q
+            .url
             .as_deref()
             .map(|u| resize_cover_art_url(u, CHAPTER_IMAGE_SIZE));
         let mut candidates = Vec::new();
@@ -399,7 +431,17 @@ impl Editor {
             };
             candidates.push((source.to_string(), url.clone(), String::new()));
         }
-        for c in self.config.artwork.options(&artist, &title) {
+        let typed = req
+            .param("q")
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
+        let (artist, title) = match &typed {
+            Some(text) => ("", text.as_str()),
+            None => (q.artist.as_str(), q.title.as_str()),
+        };
+        let again = req.param("retry").is_some();
+        let (found, unreachable) = self.config.artwork.options(artist, title, again);
+        for c in found {
             candidates.push((c.source, c.url, c.label));
         }
         let mut seen = std::collections::HashSet::new();
@@ -411,7 +453,8 @@ impl Editor {
                 json!({"source": source, "url": url, "label": label, "current": current})
             })
             .collect();
-        Reply::ok(json!({"candidates": unique, "error": null}))
+        let error = unreachable.then_some("could not reach every artwork source");
+        Reply::ok(json!({"candidates": unique, "error": error}))
     }
 
     fn uploaded(&self, name: &str) -> Reply {

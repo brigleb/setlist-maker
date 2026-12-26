@@ -1,5 +1,6 @@
 //! The one door artwork goes out through, so the sources can be tested against canned answers.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use super::is_fetchable_url;
@@ -14,24 +15,69 @@ pub const USER_AGENT: &str = concat!(
 /// How long one request may take, as Python's `urlopen(timeout=15)`.
 pub const TIMEOUT: Duration = Duration::from_secs(15);
 
-/// A GET that either succeeds with a 2xx or is `None`: every failure (refused URL, network,
-/// status, a body that won't read) means the same thing to a source, "nothing here".
+/// Why a request gave nothing. A source moves on either way, but only the first is an answer:
+/// a track is remembered as artless when every source said so, not because the Wi-Fi was off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Miss {
+    /// The server said no (a 4xx), or the URL is one we refuse to ask for.
+    Nothing,
+    /// Nobody answered, or they asked us to come back: network, timeout, 5xx, 429.
+    Unreachable,
+}
+
+/// A GET that either succeeds with a 2xx or is a [`Miss`].
 pub trait Fetch: Send + Sync {
     /// The response body.
-    fn get(&self, url: &str) -> Option<Vec<u8>>;
+    fn get(&self, url: &str) -> Result<Vec<u8>, Miss>;
     /// Where the URL ends up after redirects, without reading the body. Cover Art Archive
     /// answers whether a release has a cover only by redirecting to it.
-    fn final_url(&self, url: &str) -> Option<String>;
+    fn final_url(&self, url: &str) -> Result<String, Miss>;
 }
 
 /// A boxed source, so the editor can hold the real web or a test's canned one.
 impl<F: Fetch + ?Sized> Fetch for Box<F> {
-    fn get(&self, url: &str) -> Option<Vec<u8>> {
+    fn get(&self, url: &str) -> Result<Vec<u8>, Miss> {
         (**self).get(url)
     }
 
-    fn final_url(&self, url: &str) -> Option<String> {
+    fn final_url(&self, url: &str) -> Result<String, Miss> {
         (**self).final_url(url)
+    }
+}
+
+/// A fetch that notes whether anything it asked for was unreachable, for one lookup.
+pub struct Noting<'a> {
+    inner: &'a dyn Fetch,
+    unreachable: AtomicBool,
+}
+
+impl<'a> Noting<'a> {
+    pub fn new(inner: &'a dyn Fetch) -> Self {
+        Noting {
+            inner,
+            unreachable: AtomicBool::new(false),
+        }
+    }
+
+    pub fn unreachable(&self) -> bool {
+        self.unreachable.load(Ordering::Relaxed)
+    }
+
+    fn note<T>(&self, answer: Result<T, Miss>) -> Result<T, Miss> {
+        if matches!(answer, Err(Miss::Unreachable)) {
+            self.unreachable.store(true, Ordering::Relaxed);
+        }
+        answer
+    }
+}
+
+impl Fetch for Noting<'_> {
+    fn get(&self, url: &str) -> Result<Vec<u8>, Miss> {
+        self.note(self.inner.get(url))
+    }
+
+    fn final_url(&self, url: &str) -> Result<String, Miss> {
+        self.note(self.inner.final_url(url))
     }
 }
 
@@ -50,12 +96,12 @@ impl Web {
         Some(Web { http })
     }
 
-    fn send(&self, url: &str) -> Option<reqwest::blocking::Response> {
+    fn send(&self, url: &str) -> Result<reqwest::blocking::Response, Miss> {
         // Refused here rather than at the UI, so every caller is covered, including a URL that
         // reached the sidecar some other way.
         if !is_fetchable_url(url) {
             log::debug!("refusing to fetch non-HTTP artwork URL {url:?}");
-            return None;
+            return Err(Miss::Nothing);
         }
         let response = self
             .http
@@ -67,21 +113,25 @@ impl Web {
             .send()
             .and_then(|r| r.error_for_status());
         match response {
-            Ok(r) => Some(r),
+            Ok(r) => Ok(r),
             Err(e) => {
                 log::debug!("artwork request failed for {url}: {e}");
-                None
+                Err(match e.status() {
+                    Some(s) if s.is_client_error() && s.as_u16() != 429 => Miss::Nothing,
+                    _ => Miss::Unreachable,
+                })
             }
         }
     }
 }
 
 impl Fetch for Web {
-    fn get(&self, url: &str) -> Option<Vec<u8>> {
-        self.send(url)?.bytes().ok().map(|b| b.to_vec())
+    fn get(&self, url: &str) -> Result<Vec<u8>, Miss> {
+        let body = self.send(url)?.bytes().map_err(|_| Miss::Unreachable)?;
+        Ok(body.to_vec())
     }
 
-    fn final_url(&self, url: &str) -> Option<String> {
+    fn final_url(&self, url: &str) -> Result<String, Miss> {
         self.send(url).map(|r| r.url().to_string())
     }
 }
@@ -93,13 +143,15 @@ pub mod fake {
     use std::collections::HashMap;
     use std::sync::Mutex;
 
-    use super::Fetch;
+    use super::{Fetch, Miss};
 
     #[derive(Default)]
     pub struct Canned {
         pub bodies: HashMap<String, Vec<u8>>,
         pub redirects: HashMap<String, String>,
         pub asked: Mutex<Vec<String>>,
+        /// Whatever isn't canned is unreachable, rather than not there.
+        pub offline: bool,
     }
 
     impl Canned {
@@ -117,20 +169,28 @@ pub mod fake {
             self.asked.lock().unwrap().clone()
         }
 
+        fn miss(&self) -> Miss {
+            if self.offline {
+                Miss::Unreachable
+            } else {
+                Miss::Nothing
+            }
+        }
+
         fn note(&self, url: &str) {
             self.asked.lock().unwrap().push(url.to_string());
         }
     }
 
     impl Fetch for Canned {
-        fn get(&self, url: &str) -> Option<Vec<u8>> {
+        fn get(&self, url: &str) -> Result<Vec<u8>, Miss> {
             self.note(url);
-            self.bodies.get(url).cloned()
+            self.bodies.get(url).cloned().ok_or(self.miss())
         }
 
-        fn final_url(&self, url: &str) -> Option<String> {
+        fn final_url(&self, url: &str) -> Result<String, Miss> {
             self.note(url);
-            self.redirects.get(url).cloned()
+            self.redirects.get(url).cloned().ok_or(self.miss())
         }
     }
 }

@@ -183,8 +183,16 @@ pub fn apply_edits(
         let title = text(edit, "title")?;
         let index = match edit.get("index") {
             None | Some(Value::Null) => {
+                // A row can have its cover picked, and be the episode cover, before it's saved.
+                let coverart_url = picked_artwork_url(edit)?;
+                let rejected = edit.get("rejected").is_some_and(truthy);
+                if !rejected && edit.get("episode_cover").is_some_and(truthy) {
+                    chosen_cover = Some(count + inserted.len());
+                }
                 inserted.push(Track {
-                    rejected: edit.get("rejected").is_some_and(truthy),
+                    rejected,
+                    artwork_pinned: coverart_url.is_some(),
+                    coverart_url,
                     ..Track::new(inserted_start(edit), artist, title)
                 });
                 continue;
@@ -216,10 +224,9 @@ pub fn apply_edits(
         }
     }
     if let Some(chosen) = chosen_cover {
-        for (i, track) in tracklist.tracks.iter_mut().enumerate() {
-            if i != chosen {
-                track.is_episode_cover = false;
-            }
+        let all = tracklist.tracks.iter_mut().chain(inserted.iter_mut());
+        for (i, track) in all.enumerate() {
+            track.is_episode_cover = i == chosen;
         }
     }
     let mut reordered = !inserted.is_empty();

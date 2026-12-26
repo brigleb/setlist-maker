@@ -7,6 +7,10 @@
 //! copied from `setlist-maker` on first launch is a warm one. Python's `.jpg` composites
 //! aren't read: the chapter picture is made from the source now.
 //!
+//! Only an answer leaves a marker. A lookup that came up empty while a source couldn't be
+//! reached is [`Lookup::Unreachable`] and is asked again next time; it used to be marked, so
+//! opening a set offline left its tracks artless for good.
+//!
 //! An `upload:` reference is read from the set's `_artwork/` folder and touches no cache: a
 //! missing file (iCloud not synced yet) must not leave a marker that would keep the track
 //! artless once it arrives.
@@ -20,6 +24,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, LazyLock, Mutex};
 
+use super::fetch::Noting;
 use super::{ArtworkCandidate, CHAPTER_IMAGE_SIZE, Fetch, sources};
 use crate::model::fileio::{atomic_write, cache_dir};
 use crate::model::uploads::{is_upload_ref, read_upload};
@@ -80,6 +85,16 @@ impl Drop for Slot {
     }
 }
 
+/// What a lookup came back with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Lookup {
+    Found(Vec<u8>),
+    /// Every source answered, and none has it (or an uploaded file is missing).
+    Nothing,
+    /// Nothing found, but a source couldn't be asked. Worth another try.
+    Unreachable,
+}
+
 /// The cache in one folder, looking things up through one [`Fetch`].
 pub struct ArtworkCache<F: Fetch> {
     dir: PathBuf,
@@ -118,8 +133,13 @@ impl<F: Fetch> ArtworkCache<F> {
         }
     }
 
-    /// The cover art for a track as found, or `None` when no source has any (or an uploaded
-    /// file is missing). Cached bytes win over a marker if both somehow exist.
+    /// Forget that a track had no art, so the next ask looks again. Found art stays.
+    pub fn forget_artless(&self, artist: &str, title: &str, coverart_url: Option<&str>) {
+        let key = cache_key(artist, title, coverart_url, CHAPTER_IMAGE_SIZE);
+        let _ = fs::remove_file(self.path(&key, "fallback"));
+    }
+
+    /// [`look_up`](Self::look_up) for a caller that only wants the picture, as the embed does.
     pub fn source_artwork(
         &self,
         artist: &str,
@@ -127,19 +147,34 @@ impl<F: Fetch> ArtworkCache<F> {
         coverart_url: Option<&str>,
         uploads_dir: Option<&Path>,
     ) -> Option<Vec<u8>> {
+        match self.look_up(artist, title, coverart_url, uploads_dir) {
+            Lookup::Found(data) => Some(data),
+            Lookup::Nothing | Lookup::Unreachable => None,
+        }
+    }
+
+    /// The cover art for a track as found. Cached bytes win over a marker if both somehow
+    /// exist.
+    pub fn look_up(
+        &self,
+        artist: &str,
+        title: &str,
+        coverart_url: Option<&str>,
+        uploads_dir: Option<&Path>,
+    ) -> Lookup {
         if let Some(reference) = coverart_url.filter(|u| is_upload_ref(Some(u))) {
             let data = read_upload(uploads_dir, reference);
             if data.is_none() {
                 log::warn!("uploaded artwork {reference} for '{artist} - {title}' is missing");
             }
-            return data;
+            return data.map_or(Lookup::Nothing, Lookup::Found);
         }
         let key = cache_key(artist, title, coverart_url, CHAPTER_IMAGE_SIZE);
-        let hit = |c: &Self| -> Option<Option<Vec<u8>>> {
+        let hit = |c: &Self| -> Option<Lookup> {
             if let Some(data) = c.cached_source(&key) {
-                return Some(Some(data));
+                return Some(Lookup::Found(data));
             }
-            c.known_artless(&key).then_some(None)
+            c.known_artless(&key).then_some(Lookup::Nothing)
         };
         if let Some(answer) = hit(self) {
             return answer;
@@ -150,44 +185,57 @@ impl<F: Fetch> ArtworkCache<F> {
         if let Some(answer) = hit(self) {
             return answer;
         }
+        let web = Noting::new(&self.fetch);
         let found = {
             let _slot = SLOTS.take();
-            sources::fetch_artwork(&self.fetch, artist, title, coverart_url, CHAPTER_IMAGE_SIZE)
+            sources::fetch_artwork(&web, artist, title, coverart_url, CHAPTER_IMAGE_SIZE)
         };
-        match &found {
-            Some(data) => self.store(&key, "src", data),
-            None => self.store(&key, "fallback", b""),
+        match found {
+            Some(data) => {
+                self.store(&key, "src", &data);
+                Lookup::Found(data)
+            }
+            None if web.unreachable() => Lookup::Unreachable,
+            None => {
+                self.store(&key, "fallback", b"");
+                Lookup::Nothing
+            }
         }
-        found
     }
 
     /// The picker's alternates for a track, cached. Keyed without a URL: what a search turns
     /// up depends on the names alone. An empty answer isn't cached; it more often means the
     /// network was down than that there's nothing, and retrying costs the user one click.
-    pub fn options(&self, artist: &str, title: &str) -> Vec<ArtworkCandidate> {
+    /// `again` asks the sources even when there's a cached answer. The flag that comes back is
+    /// whether a source couldn't be reached, so the list may be short.
+    pub fn options(&self, artist: &str, title: &str, again: bool) -> (Vec<ArtworkCandidate>, bool) {
         let key = cache_key(artist, title, None, CHAPTER_IMAGE_SIZE);
         let cached = |c: &Self| -> Option<Vec<ArtworkCandidate>> {
+            if again {
+                return None;
+            }
             serde_json::from_slice(&fs::read(c.path(&key, "cands")).ok()?).ok()
         };
         if let Some(found) = cached(self) {
-            return found;
+            return (found, false);
         }
         // Key lock, then a slot: the order `source_artwork` takes, so the two can't deadlock.
         let lock = lock_for(&key);
         let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(found) = cached(self) {
-            return found;
+            return (found, false);
         }
+        let web = Noting::new(&self.fetch);
         let found = {
             let _slot = SLOTS.take();
-            sources::candidates(&self.fetch, artist, title, CHAPTER_IMAGE_SIZE)
+            sources::candidates(&web, artist, title, CHAPTER_IMAGE_SIZE)
         };
         if !found.is_empty()
             && let Ok(json) = serde_json::to_vec(&found)
         {
             self.store(&key, "cands", &json);
         }
-        found
+        (found, web.unreachable())
     }
 }
 
@@ -196,7 +244,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
-    use super::super::fetch::fake::Canned;
+    use super::super::fetch::{Miss, fake::Canned};
     use super::*;
 
     #[test]
@@ -263,6 +311,33 @@ mod tests {
         let later = ArtworkCache::new(dir.path(), Canned::default());
         assert_eq!(later.source_artwork("A", "T", None, None), None);
         assert!(later.fetch.asked().is_empty());
+    }
+
+    #[test]
+    fn being_offline_is_not_an_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let offline = Canned {
+            offline: true,
+            ..Canned::default()
+        };
+        let cache = ArtworkCache::new(dir.path(), offline);
+        assert_eq!(cache.look_up("A", "T", None, None), Lookup::Unreachable);
+        assert_eq!(cache.options("A", "T", false), (vec![], true));
+        // Back online, the same folder finds it.
+        let later = ArtworkCache::new(dir.path(), one_cover());
+        let found = Lookup::Found(b"cover".to_vec());
+        assert_eq!(later.look_up("A", "T", None, None), found);
+    }
+
+    #[test]
+    fn a_track_marked_artless_can_be_looked_up_again() {
+        let dir = tempfile::tempdir().unwrap();
+        ArtworkCache::new(dir.path(), Canned::default()).look_up("A", "T", None, None);
+        let cache = ArtworkCache::new(dir.path(), one_cover());
+        assert_eq!(cache.look_up("A", "T", None, None), Lookup::Nothing);
+        cache.forget_artless("A", "T", None);
+        let found = Lookup::Found(b"cover".to_vec());
+        assert_eq!(cache.look_up("A", "T", None, None), found);
     }
 
     #[test]
@@ -345,7 +420,7 @@ mod tests {
     }
 
     impl Fetch for Slow {
-        fn get(&self, url: &str) -> Option<Vec<u8>> {
+        fn get(&self, url: &str) -> Result<Vec<u8>, Miss> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             let now = self.busy.fetch_add(1, Ordering::SeqCst) + 1;
             self.most.fetch_max(now, Ordering::SeqCst);
@@ -353,7 +428,7 @@ mod tests {
             self.busy.fetch_sub(1, Ordering::SeqCst);
             self.inner.get(url)
         }
-        fn final_url(&self, url: &str) -> Option<String> {
+        fn final_url(&self, url: &str) -> Result<String, Miss> {
             self.inner.final_url(url)
         }
     }
@@ -405,25 +480,28 @@ mod tests {
             "https://i/600x600bb.jpg",
             "LP",
         )];
-        assert_eq!(cache.options("A", "T"), want);
+        assert_eq!(cache.options("A", "T", false).0, want);
         let key = cache_key("A", "T", None, 600);
         let file = dir.path().join(format!("{key}.cands"));
         let asked = cache.fetch.asked().len();
-        assert_eq!(cache.options("A", "T"), want);
+        assert_eq!(cache.options("A", "T", false).0, want);
         assert_eq!(cache.fetch.asked().len(), asked);
+
+        assert_eq!(cache.options("A", "T", true).0, want);
+        assert!(cache.fetch.asked().len() > asked, "again asks again");
 
         // A file it can't parse is looked up again.
         fs::write(&file, "{not json").unwrap();
-        assert_eq!(cache.options("A", "T"), want);
+        assert_eq!(cache.options("A", "T", false).0, want);
         // Python's own file, with its spacing, reads.
         fs::write(&file, r#"[{"source": "iTunes", "url": "u", "label": ""}]"#).unwrap();
         assert_eq!(
-            cache.options("A", "T"),
+            cache.options("A", "T", false).0,
             [ArtworkCandidate::new("iTunes", "u", "")]
         );
 
         let empty = ArtworkCache::new(dir.path(), Canned::default());
-        assert!(empty.options("B", "T").is_empty());
+        assert!(empty.options("B", "T", false).0.is_empty());
         assert!(
             !dir.path()
                 .join(format!("{}.cands", cache_key("B", "T", None, 600)))

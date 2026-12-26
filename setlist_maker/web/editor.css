@@ -172,11 +172,11 @@ body.live .histbtn { display:none; }
 .alt img { width:100%; aspect-ratio:1/1; object-fit:cover; border-radius:6px; display:block;
   background-color:var(--player-thumb); }
 .alt span { font-size:10px; color:var(--muted); text-align:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-#artwork-url { display:flex; gap:8px; }
-#artwork-url input { flex:1; font:inherit; font-size:13px; padding:6px 9px; border:1px solid var(--input-border);
+#artwork-url, #art-search { display:flex; gap:8px; }
+#artwork-url input, #art-search input { min-width:0; flex:1; font:inherit; font-size:13px; padding:6px 9px; border:1px solid var(--input-border);
   border-radius:6px; background:var(--card); color:var(--text); }
 #artwork-upload { display:flex; gap:10px; align-items:center; color:var(--muted); font-size:12px; }
-#art-dialog.drop #artwork-large, #episode.drop { outline:3px dashed var(--accent); outline-offset:3px; }
+#art-dialog.drop #art-frame, #episode.drop { outline:3px dashed var(--accent); outline-offset:3px; }
 #episode { display:flex; flex-direction:column; gap:8px; border-radius:8px; }
 .ep-row { display:flex; align-items:center; gap:12px; }
 #ep-thumb { width:56px; height:56px; border-radius:8px; flex:none; background-size:cover; background-position:center; background-color:var(--player-thumb);
@@ -336,6 +336,9 @@ body.tl-dragging, body.tl-dragging * { cursor:col-resize !important; user-select
 .blank-keys kbd { margin-right:3px; }
 .in-hero { display:flex; gap:12px; align-items:center; }
 .in-hero .thumb { width:72px; height:72px; border-radius:8px; }
+/* What the picture beside it can't say: looking, none, or unreachable. */
+.in-art { color:var(--muted); font-size:12px; margin-top:6px; }
+.in-art button { font:inherit; padding:0; border:0; background:none; color:var(--accent); font-weight:600; cursor:pointer; }
 .in-when { color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
 .in-badges { display:flex; gap:6px; flex-wrap:wrap; margin-top:6px; }
 .badge { font-size:11px; padding:1px 7px; border-radius:10px; border:1px solid var(--line); color:var(--muted); white-space:nowrap; display:inline-flex; align-items:center; gap:4px; }
@@ -463,9 +466,12 @@ dialog.sheet::backdrop { background:rgba(0,0,0,.55); }
 #art-dialog { width:1040px; height:min(720px, calc(100dvh - 32px)); }
 #art-body { flex:1; min-height:0; display:grid; grid-template-columns:auto minmax(260px, 1fr); gap:20px; }
 #art-left { display:flex; flex-direction:column; gap:10px; min-height:0; }
-#artwork-large { display:block; width:min(440px, calc(100dvh - 32px - 140px), 46vw); aspect-ratio:1/1; object-fit:cover;
-  border-radius:10px; background:var(--hairline); box-shadow:0 4px 20px rgba(0,0,0,.18); }
-#artwork-large[hidden] { display:block !important; visibility:hidden; }
+#art-frame { position:relative; width:min(440px, calc(100dvh - 32px - 140px), 46vw); aspect-ratio:1/1; flex:none;
+  border-radius:10px; background:var(--hairline); box-shadow:0 4px 20px rgba(0,0,0,.18); overflow:hidden; }
+#artwork-large { display:block; width:100%; height:100%; object-fit:cover; }
+#art-state { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px;
+  padding:24px; text-align:center; font-size:13px; line-height:1.4; color:var(--muted); }
+#art-state .ic { font-size:28px; }
 #art-left-foot { display:flex; flex-direction:column; gap:6px; align-items:flex-start; }
 #artwork-note { color:var(--muted); font-size:12px; max-width:440px; }
 #art-right { display:flex; flex-direction:column; gap:10px; min-height:0; min-width:0; }
@@ -477,7 +483,8 @@ dialog.sheet::backdrop { background:rgba(0,0,0,.55); }
   #art-dialog { height:calc(100dvh - 32px); }
   #art-body { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); gap:12px; }
   #art-left { flex-direction:row; align-items:flex-start; }
-  #artwork-large { width:min(160px, 36vw); }
+  #art-frame { width:min(160px, 36vw); }
+  #art-state { padding:8px; font-size:11px; }
 }
 
 #ask { width:460px; }

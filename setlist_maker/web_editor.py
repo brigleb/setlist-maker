@@ -14,7 +14,7 @@ import threading
 import time
 import webbrowser
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
@@ -229,14 +229,19 @@ def apply_edits(
                 timestamp = max(0, int(edit.get("timestamp") or 0))
             except (TypeError, ValueError):
                 timestamp = 0
-            inserted.append(
-                Track(
-                    timestamp=timestamp,
-                    artist=new_artist,
-                    title=new_title,
-                    rejected=bool(edit.get("rejected", False)),
-                )
+            picked = _picked_artwork_url(edit)
+            row = Track(
+                timestamp=timestamp,
+                artist=new_artist,
+                title=new_title,
+                rejected=bool(edit.get("rejected", False)),
+                coverart_url=picked,
+                artwork_pinned=picked is not None,
             )
+            if edit.get("episode_cover") and not row.rejected:
+                row.is_episode_cover = True
+                chosen_cover = row
+            inserted.append(row)
             continue
         index = edit.get("index")
         track = by_index.get(index) if isinstance(index, int) else None
@@ -267,7 +272,7 @@ def apply_edits(
     if chosen_cover is not None:
         # One cover per set. Clearing here rather than trusting the page keeps
         # the invariant true for any client, and for a payload that marks two.
-        for other in tracklist.tracks:
+        for other in [*tracklist.tracks, *inserted]:
             if other is not chosen_cover:
                 other.is_episode_cover = False
 
@@ -750,6 +755,21 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._send_json({"ok": True, "probe": probe_to_api(probe)})
 
+    @staticmethod
+    def _as_shown(track: Track, params: dict[str, list[str]]) -> Track:
+        """``track`` as the page shows it now, with the art a save would give it.
+
+        The page sends names that may not be saved. A correction drops the
+        Shazam URL, which described the old name, unless the user pinned it
+        (``apply_track_edit``); ``auto`` is the picker's Automatic, which drops
+        even that. A copy: the saved track is not touched.
+        """
+        artist = params.get("artist", [track.artist])[0].strip()
+        title = params.get("title", [track.title])[0].strip()
+        keep = track.artwork_pinned or (artist, title) == (track.artist, track.title)
+        url = track.coverart_url if keep and "auto" not in params else None
+        return replace(track, artist=artist, title=title, coverart_url=url)
+
     def _track_for_query(self, allow_unidentified: bool = False) -> Track | None:
         """Resolve ``?index=N`` to a track, sending the 404 itself on failure.
 
@@ -759,7 +779,14 @@ class _Handler(BaseHTTPRequestHandler):
         since it searches the names the page sends, and a track the user has
         just named is still unidentified on disk until a save.
         """
-        params = parse_qs(urlparse(self.path).query)
+        params = parse_qs(urlparse(self.path).query, keep_blank_values=True)
+        if "new" in params:
+            # A row the user added and hasn't saved: it has names and no index.
+            track = self._as_shown(Track(timestamp=0, artist="", title=""), params)
+            if track.is_unidentified:
+                self.send_error(HTTPStatus.NOT_FOUND, "track is unidentified")
+                return None
+            return track
         try:
             index = int(params.get("index", [""])[0])
         except (TypeError, ValueError):
@@ -771,7 +798,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_error(HTTPStatus.NOT_FOUND, "no such track")
             return None
 
-        track = tracks[index]
+        track = self._as_shown(tracks[index], params)
         if track.is_unidentified and not allow_unidentified:
             # chapters skips unidentified tracks, so there is nothing to preview
             self.send_error(HTTPStatus.NOT_FOUND, "track is unidentified")
@@ -803,8 +830,8 @@ class _Handler(BaseHTTPRequestHandler):
             return
 
         params = parse_qs(urlparse(self.path).query)
-        artist = (params.get("artist", [""])[0].strip() or track.artist).strip()
-        title = (params.get("title", [""])[0].strip() or track.title).strip()
+        typed = params.get("q", [""])[0].strip()
+        artist, title = ("", typed) if typed else (track.artist, track.title)
         if not artist and not title:
             self.send_error(HTTPStatus.NOT_FOUND, "track is unidentified")
             return

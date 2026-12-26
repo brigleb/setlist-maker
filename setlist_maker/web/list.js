@@ -13,12 +13,12 @@ import { clampStart, playingIndex, setDuration } from "./model.js";
 import { setDirty } from "./history.js";
 import { toast } from "./dom.js";
 import { playFrom } from "./player.js";
-import { artFor, showArtwork, whenVisible } from "./artwork.js";
+import { artFor, openArtwork, whenVisible } from "./artwork.js";
 import { render } from "./main.js";
 import { selectTrack } from "./grid.js";
 import { previewStart, startOf, toggleMerge } from "./edits.js";
 import { html, Icon, keyOf, render as paint, useEffect, useRef, useState } from "./ui.js";
-import { clickMods, isSelected } from "./selection.js";
+import { clickMods, isSelected, pointSelection } from "./selection.js";
 
 const listEl = document.getElementById("list");
 
@@ -27,7 +27,6 @@ const listEl = document.getElementById("list");
 // set opened for the first time is network-bound on every lookup.
 function Thumb({ t, i }) {
   const unknown = !t.artist && !t.title;
-  const hasIndex = t.index !== undefined && t.index !== null;
   const [near, setNear] = useState(false);
   const ref = useRef(null);
   useEffect(() => near ? undefined : whenVisible(ref.current, () => setNear(true)), [near]);
@@ -36,7 +35,7 @@ function Thumb({ t, i }) {
   // anchored top-left.
   const bg = artFor(t, i, near);
   // ⇧/⌘-click passes through to the row, which extends the selection.
-  const open = hasIndex && !unknown ? e => { if (clickMods(e)) return; e.stopPropagation(); showArtwork(t); } : undefined;
+  const open = !unknown ? e => { if (clickMods(e)) return; e.stopPropagation(); openArtwork(t); } : undefined;
   return html`<div class="thumb" ref=${ref} style=${{ backgroundImage: bg }} onClick=${open}>
     ${unknown && html`<${Icon} name="help" />`}</div>`;
 }
@@ -110,6 +109,8 @@ function EditFields({ t }) {
   // Escape used to rebuild the list, which removed the focused input; Chrome
   // fires focusout for that, so the "cancel" committed what had been typed.
   const cancel = () => { if (!closed.current) close(true); };
+  // Enter goes artist, title, done; only a row being added stops at its start,
+  // which was a guess. Tab still reaches it on the others.
   const keys = next => ev => {
     if (ev.key === "Escape") { ev.preventDefault(); cancel(); }
     if (ev.key === "Enter") { ev.preventDefault(); if (next && next.current) { next.current.focus(); next.current.select(); } else commit(true); }
@@ -122,7 +123,7 @@ function EditFields({ t }) {
       <input ref=${artistIn} value=${artist} placeholder="Artist"
         onInput=${e => setArtist(e.target.value)} onKeyDown=${keys(titleIn)} />
       <input ref=${titleIn} value=${title} placeholder="Title"
-        onInput=${e => setTitle(e.target.value)} onKeyDown=${keys(timeIn)} />
+        onInput=${e => setTitle(e.target.value)} onKeyDown=${keys(isNew ? timeIn : null)} />
       <input ref=${timeIn} class="timefield" value=${time} placeholder="MM:SS" aria-label="Start"
         onInput=${e => setTime(e.target.value)} onKeyDown=${keys(null)} />
     </div>`;
@@ -229,6 +230,7 @@ export function addBelow(i) {
   const row = { artist: "", title: "", timestamp: ts, time: fmt(ts), rejected: false, _new: true };
   S.tracks.splice(i + 1, 0, row);
   setDirty(true);
+  S.selectedTrack = pointSelection(row);  // the inspector follows: its artwork, not the row above's
   S.editing = row;
   S.editField = "artist";
   render();

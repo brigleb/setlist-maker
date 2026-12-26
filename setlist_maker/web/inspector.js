@@ -11,7 +11,7 @@ import { playAt, playFrom, seekTo } from "./player.js";
 import { pendingSamples, renderTimeline } from "./grid.js";
 import { mergeNote, mergeSelection, mergeWords, moveStart, restoreSelection, setNames, splitAtPlayhead, startOf, tidyTitles, tidyable,
   toggleMerge } from "./edits.js";
-import { artFor, showArtwork } from "./artwork.js";
+import { artFor, artStatus, openArtwork, retryArtwork } from "./artwork.js";
 import { render } from "./main.js";
 import { html, Icon, keyOf, render as paint, useEffect, useState } from "./ui.js";
 import { clearMulti, isMulti, selection } from "./selection.js";
@@ -125,8 +125,8 @@ function Inspector({ t, i, multi }) {
   const k = kept.findIndex(x => x.index === i);
   const w = k === -1 ? TL.windows(S.tracks, D)[i] : kept[k];
   const joined = TL.joinProbes(S.tracks, S.probes, D)[i];
-  const canArt = (t.artist || t.title) && t.index !== undefined && t.index !== null;
   const thumbBg = artFor(t, i);
+  const art = artStatus(t);
 
   // Every name Shazam gave the audio in this window. The neighbours' names are
   // left out: a probe at the edge hearing the next track is not a candidate.
@@ -161,9 +161,8 @@ function Inspector({ t, i, multi }) {
 
   return html`
     <div class="in-hero">
-      <div class="thumb" style=${{ backgroundImage: thumbBg, cursor: canArt ? "" : "default" }}
-        title=${canArt ? "Artwork and episode cover" : undefined}
-        onClick=${canArt ? () => showArtwork(t) : undefined}></div>
+      <div class="thumb" style=${{ backgroundImage: thumbBg }}
+        title="Artwork and episode cover" onClick=${() => openArtwork(t)}></div>
       <div style=${{ minWidth: "0" }}>
         <div class="in-when">${TL.fmt(w.start) + " – " + TL.fmt(w.end) + " · " + TL.fmt(w.end - w.start)}</div>
         <div class="in-when">${"track " + (i + 1) + " of " + S.tracks.length}</div>
@@ -173,6 +172,9 @@ function Inspector({ t, i, multi }) {
           ${t.episode_cover && html`<span class="badge star"><${Icon} name="star" cls="fill" />episode cover</span>`}
           <span class="badge">${joined.length + " sample" + (joined.length === 1 ? "" : "s")}</span>
         </div>
+        ${art && html`<div class="in-art" role="status">${art === "looking" ? "Looking for artwork…"
+          : html`${art === "none" ? "No artwork found. " : "No artwork yet: a source couldn't be reached. "}
+            <button type="button" onClick=${() => (art === "none" ? openArtwork(t) : retryArtwork(t))}>${art === "none" ? "Find some…" : "Try again"}</button>`}</div>`}
       </div>
     </div>
     <div class="in-acts" role="group" aria-label="Play, identify or split">
@@ -196,7 +198,7 @@ function Inspector({ t, i, multi }) {
               title="Merge into the next track, which starts here instead (⇧⌫)" onClick=${() => toggleMerge(t, "next")} />`}
             ${kept.length === 1 && html`<${Tile} icon="x" label="Reject" title="Leave it out of the tracklist" onClick=${() => toggleMerge(t)} />`}`}
         <${Tile} icon="list-plus" label="Add below" title="Add a track after this one" onClick=${() => addBelow(i)} />
-        ${canArt && html`<${Tile} icon="image" label="Artwork" title="Artwork and episode cover" onClick=${() => showArtwork(t)} />`}
+        <${Tile} icon="image" label="Artwork" title="Artwork and episode cover" onClick=${() => openArtwork(t)} />
       </div>
       <div class="in-note in-hint" hidden=${!(cantSplit && (cantIdentify || t.rejected))}>${t.rejected ? "Split acts at the playhead. Play inside this track to use it."
         : "Identify and Split act at the playhead. Play inside this track to use them."}</div>`}

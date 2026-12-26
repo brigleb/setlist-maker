@@ -136,9 +136,10 @@ export async function doSave() {
   const payload = { revision: revision, summary: summaryEl.value,
                     episode: { title: epTitle.value, artist: epArtist.value },
                     tracks: S.tracks.map(t => {
-    if (t._new) return { artist: t.artist, title: t.title, timestamp: startAt(t), rejected: !!t.rejected };
-    const edit = { index: t.index, artist: t.artist, title: t.title, timestamp: startAt(t),
-                   rejected: !!t.rejected, episode_cover: !!t.episode_cover };
+    const edit = t._new ? { artist: t.artist, title: t.title, timestamp: startAt(t),
+                            rejected: !!t.rejected, episode_cover: !!t.episode_cover }
+      : { index: t.index, artist: t.artist, title: t.title, timestamp: startAt(t),
+          rejected: !!t.rejected, episode_cover: !!t.episode_cover };
     // Only rows whose artwork the user actually picked carry a coverart_url.
     // Sending it for every row would re-pin the art that apply_track_edit()
     // deliberately drops when an artist/title is corrected (#30).

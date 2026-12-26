@@ -20,8 +20,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-pub use cache::ArtworkCache;
-pub use fetch::{Fetch, Web};
+pub use cache::{ArtworkCache, Lookup};
+pub use fetch::{Fetch, Miss, Web};
 
 /// Chapter artwork's edge, in pixels. Part of every cache key, as it was in Python.
 pub const CHAPTER_IMAGE_SIZE: u32 = 600;

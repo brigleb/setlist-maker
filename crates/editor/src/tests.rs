@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use hindsight_core::artwork::{ArtworkCache, Fetch};
+use hindsight_core::artwork::{ArtworkCache, Fetch, Miss};
 use hindsight_core::model::progress::{Ended, Progress, load_progress, save_progress};
 use hindsight_core::model::{Probe, Track, Tracklist, load_tracklist, save_tracklist};
 use hindsight_core::run::Listener;
@@ -87,13 +87,23 @@ fn png() -> Vec<u8> {
 struct WebHandle(Arc<FakeWeb>);
 
 impl Fetch for WebHandle {
-    fn get(&self, url: &str) -> Option<Vec<u8>> {
+    fn get(&self, url: &str) -> Result<Vec<u8>, Miss> {
         self.0.0.lock().unwrap().push(url.to_string());
-        url.starts_with("https://img.example/").then(png)
+        if url.contains("term=Unplugged") {
+            return Err(Miss::Unreachable);
+        }
+        if url.contains("term=Moby+Porcelain") {
+            let body = r#"{"results": [{"artworkUrl100": "https://img.example/play.jpg"}]}"#;
+            return Ok(body.into());
+        }
+        if url.starts_with("https://img.example/") {
+            return Ok(png());
+        }
+        Err(Miss::Nothing)
     }
-    fn final_url(&self, url: &str) -> Option<String> {
+    fn final_url(&self, url: &str) -> Result<String, Miss> {
         self.0.0.lock().unwrap().push(url.to_string());
-        None
+        Err(Miss::Nothing)
     }
 }
 
@@ -456,36 +466,78 @@ fn a_live_page_gets_the_art_of_the_start_it_asked_about() {
 fn the_pickers_options_lead_with_the_cover_in_use_and_search_the_names_the_page_sends() {
     let f = fixture();
     f.open(&f.sample_set());
-    let r = f
-        .get("/api/artwork/options?index=0&artist=Justice&title=Genesis")
-        .body_json();
-    assert_eq!(
-        r["candidates"],
-        json!([{"source": "In use", "url": "https://img.example/daft.jpg", "label": "", "current": true}])
-    );
+    let options =
+        |q: &str| f.get(&format!("/api/artwork/options?{q}")).body_json()["candidates"].clone();
+    let daft = json!([{"source": "In use", "url": "https://img.example/daft.jpg", "label": "", "current": true}]);
+    assert_eq!(options("index=0"), daft);
+    f.web.0.lock().unwrap().clear();
+    // Renamed: the old name's cover is no longer in use, as after a save (#30).
+    assert_eq!(options("index=0&artist=Justice&title=Genesis"), json!([]));
     let asked = f.web.0.lock().unwrap().join(" ");
     assert!(asked.contains("Justice"), "{asked}");
     assert!(!asked.contains("Daft"), "searched the saved name: {asked}");
+    // The user's own search replaces the names in the query, not what's in use.
+    f.web.0.lock().unwrap().clear();
+    options("index=2&artist=X&title=Y&q=Moby+Porcelain");
+    assert!(f.web.0.lock().unwrap()[0].contains("term=Moby+Porcelain"));
 }
 
 #[test]
-fn the_picker_searches_an_unidentified_track_the_page_has_named() {
+fn art_follows_the_names_on_the_page_before_a_save() {
     let f = fixture();
     f.open(&f.sample_set());
-    // Track 2 is unidentified on disk; the user typed a name and hasn't saved yet.
-    let r = f.get("/api/artwork/options?index=2&artist=Moby&title=Porcelain");
+    let status = |q: &str| f.get(&format!("/api/artwork/source?{q}")).status;
+    // Track 2 is unidentified on disk; a row just added has no index at all.
+    assert_eq!(status("index=2"), 404);
+    assert_eq!(status("index=2&artist=Moby&title=Porcelain"), 200);
+    assert_eq!(status("artist=Moby&title=Porcelain"), 200);
+    assert_eq!(status("artist=+&title="), 404);
+    // A renamed track loses the cover of the name it had, and has it back when put back.
+    assert_eq!(status("index=0&artist=Justice&title=Genesis"), 404);
+    assert_eq!(status("index=0"), 200);
+    assert_eq!(status("index=0&auto=1"), 404, "automatic ignores the URL");
+    // Nobody answering isn't "no artwork", and isn't remembered as it.
+    assert_eq!(status("artist=Unplugged&title=T"), 503);
+    assert_eq!(status("artist=Unplugged&title=T"), 503);
+    let r = f
+        .get("/api/artwork/options?artist=Unplugged&title=T")
+        .body_json();
+    assert!(r["error"].is_string());
+}
+
+#[test]
+fn retry_asks_again_about_a_track_with_no_art() {
+    let f = fixture();
+    f.open(&f.sample_set());
+    let asked = |q: &str| {
+        f.web.0.lock().unwrap().clear();
+        assert_eq!(f.get(&format!("/api/artwork/source?{q}")).status, 404);
+        f.web.0.lock().unwrap().len()
+    };
+    assert!(asked("artist=No&title=One") > 0);
+    assert_eq!(asked("artist=No&title=One"), 0);
+    assert!(asked("artist=No&title=One&retry=1") > 0);
+}
+
+#[test]
+fn a_row_added_and_given_a_cover_in_one_save_keeps_both() {
+    let f = fixture();
+    f.open(&f.sample_set());
+    let r = f.post("/api/save", json!({"tracks": [
+        {"index": 0, "artist": "Daft Punk", "title": "Around the World", "episode_cover": false},
+        {"artist": "Moby", "title": "Porcelain", "timestamp": 90,
+         "coverart_url": "https://img.example/mine.jpg", "episode_cover": true},
+    ]}));
     assert_eq!(r.status, 200);
-    assert_eq!(r.body_json()["candidates"], json!([]));
-    let asked = f.web.0.lock().unwrap().join(" ");
-    assert!(asked.contains("Moby"), "{asked}");
-    // With no name from the page either, there is nothing to search for.
-    assert_eq!(f.get("/api/artwork/options?index=2").status, 404);
-    assert_eq!(
-        f.get("/api/artwork/options?index=2&artist=+&title=").status,
-        404
-    );
-    // The composite still answers for saved state only.
-    assert_eq!(f.get("/api/artwork?index=2").status, 404);
+    let tracks = f.tracklist()["tracks"].clone();
+    let row = tracks
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["title"] == "Porcelain")
+        .unwrap();
+    assert_eq!(row["coverart_url"], "https://img.example/mine.jpg");
+    assert_eq!(row["episode_cover"], true);
 }
 
 #[test]

@@ -26,8 +26,13 @@ fn with_query(base: &str, params: &[(&str, &str)]) -> String {
         .unwrap_or_default()
 }
 
+/// Artist and title as one search, without the stray space a missing side would leave.
+fn words(artist: &str, title: &str) -> String {
+    format!("{artist} {title}").trim().to_string()
+}
+
 fn json(fetch: &dyn Fetch, url: &str) -> Option<Value> {
-    serde_json::from_slice(&fetch.get(url)?).ok()
+    serde_json::from_slice(&fetch.get(url).ok()?).ok()
 }
 
 /// iTunes' search, up to `limit` covers. One request whatever the limit.
@@ -42,7 +47,7 @@ pub fn itunes(
     let url = with_query(
         ITUNES,
         &[
-            ("term", &format!("{artist} {title}")),
+            ("term", &words(artist, title)),
             ("entity", "song"),
             ("limit", &limit_s),
         ],
@@ -109,10 +114,15 @@ pub fn deezer(
     limit: usize,
 ) -> Vec<ArtworkCandidate> {
     let mut found_rows = Vec::new();
-    for query in [
-        format!("artist:\"{artist}\" track:\"{title}\""),
-        format!("{artist} {title}"),
-    ] {
+    let plain = words(artist, title);
+    let advanced = format!("artist:\"{artist}\" track:\"{title}\"");
+    // With a side missing (a free-text search) only the plain query means anything.
+    let queries = if artist.is_empty() || title.is_empty() {
+        vec![plain]
+    } else {
+        vec![advanced, plain]
+    };
+    for query in queries {
         let Some(result) = deezer_search(fetch, &query) else {
             break; // unreachable: a second query costs another timeout for nothing
         };
@@ -164,7 +174,11 @@ pub fn musicbrainz(
         &[
             (
                 "query",
-                &format!("artist:\"{artist}\" AND recording:\"{title}\""),
+                &if artist.is_empty() || title.is_empty() {
+                    words(artist, title)
+                } else {
+                    format!("artist:\"{artist}\" AND recording:\"{title}\"")
+                },
             ),
             ("fmt", "json"),
             ("limit", &limit_s),
@@ -195,7 +209,7 @@ pub fn musicbrainz(
         .into_iter()
         .filter_map(|(id, label)| {
             let cover = format!("https://coverartarchive.org/release/{id}/front-500");
-            let url = fetch.final_url(&cover)?;
+            let url = fetch.final_url(&cover).ok()?;
             Some(ArtworkCandidate::new("Cover Art Archive", url, label))
         })
         .collect();
@@ -241,7 +255,7 @@ pub fn fetch_artwork(
     let download = |how: &str, url: Option<String>| -> Option<Vec<u8>> {
         let url = url.filter(|u| is_fetchable_url(u))?;
         match fetch.get(&url) {
-            Some(data) if !data.is_empty() => {
+            Ok(data) if !data.is_empty() => {
                 log::debug!("artwork for '{artist} - {title}' via {how}");
                 Some(data)
             }
