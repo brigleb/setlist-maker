@@ -12,7 +12,9 @@ use hindsight_core::artwork::image::chapter_jpeg;
 use hindsight_core::artwork::{CHAPTER_IMAGE_SIZE, Lookup, resize_cover_art_url};
 use hindsight_core::audio::peaks::peaks_for;
 use hindsight_core::chapters::{self, Episode};
-use hindsight_core::model::episode::{clean_tag, episode_tags_in, save_episode_tags_in};
+use hindsight_core::model::episode::{
+    clean_date, clean_tag, episode_tags_in, save_episode_tags_in,
+};
 use hindsight_core::model::progress::{append_probe, load_progress};
 use hindsight_core::model::uploads::{
     MAX_UPLOAD_BYTES, UploadError, artwork_dir_for, cover_path_for, is_upload_ref,
@@ -44,10 +46,10 @@ fn audio_type(path: &Path) -> &'static str {
         "mp3" => "audio/mpeg",
         "wav" => "audio/wav",
         "flac" => "audio/flac",
+        "aiff" | "aif" => "audio/aiff",
         "m4a" => "audio/mp4",
         "ogg" => "audio/ogg",
         "aac" => "audio/aac",
-        "aiff" => "audio/aiff",
         _ => "application/octet-stream",
     }
 }
@@ -136,6 +138,8 @@ impl Editor {
                 None => Reply::status(404, "no set is open"),
             },
             "/api/summary" => Reply::ok(json!({"available": self.claude().is_some()})),
+            "/api/export" => self.export_info(req),
+            "/api/export/job" => self.export_job(),
             "/api/pending" => Reply::ok(json!({"path": self.state().pending.take()})),
             _ => Reply::status(404, "not found"),
         }
@@ -153,6 +157,9 @@ impl Editor {
                 self.close_set(EndRun::parse(b.get("run")).unwrap_or(EndRun::Stop));
                 json!({"ok": true})
             }),
+            "/api/export" => body().and_then(|b| self.export(&b)),
+            "/api/export/cancel" => Ok(self.stop_export()),
+            "/api/export/reveal" => self.reveal_export(),
             "/api/upload/path" => return self.upload_path(&req.body),
             "/api/open" => body().and_then(|b| self.open_path(&b)),
             "/api/finish" | "/api/stop" | "/api/resume" => self.steer(path),
@@ -214,7 +221,7 @@ impl Editor {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(Value::Null, |d| json!(d.as_millis() as u64));
         let tags = episode_tags_in(&self.config.config_dir, &tracklist_path);
-        api["episode"] = json!({"title": tags.title, "artist": tags.artist});
+        api["episode"] = json!({"title": tags.title, "artist": tags.artist, "date": tags.date});
         api["can_embed"] = json!(audio.as_deref().is_some_and(|a| { is_mp3_file(a) }));
         Reply::ok(api)
     }
@@ -563,6 +570,9 @@ impl Editor {
                     &set.tracklist_path,
                     &clean_tag(e.get("title")),
                     &clean_tag(e.get("artist")),
+                    e.contains_key("date")
+                        .then(|| clean_date(e.get("date")))
+                        .as_deref(),
                 )
                 .map_err(|e| e.to_string())?;
             }
@@ -854,6 +864,7 @@ impl Editor {
                 .ok_or_else(|| Reply::error(409, SAY_HOW_THE_RUN_ENDS))?;
             self.end_live(end);
         }
+        self.cancel_export(); // the page asked
         (self.config.on_close)();
         Ok(json!({"ok": true}))
     }

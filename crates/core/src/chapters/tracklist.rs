@@ -171,6 +171,8 @@ pub fn prepare<F: Fetch>(
         episode: Episode {
             title: filled(&tags.title),
             artist: filled(&tags.artist),
+            date: filled(&tags.date),
+            description: tracklist.summary.as_deref().and_then(filled),
             cover,
         },
         cover_from,
@@ -236,6 +238,7 @@ mod tests {
         let tags = EpisodeTags {
             title: "September 28, 2026".into(),
             artist: " ".into(),
+            date: "2026-09-28".into(),
         };
         prepare(
             &tl,

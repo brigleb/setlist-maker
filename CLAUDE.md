@@ -754,7 +754,9 @@ CLI application with the following modules:
   (the dialogs' shared behaviour and `ask()`), `selection` (which tracks are selected), `commands`
   (every action, for the menus and ⌘K), `menu` (the context menu), `palette` (⌘K), `activity` (what is running, in the
   toolbar), `keys` (the keyboard map), `app` (the Rust app's drop screen, window and Dock drops, run
-  controls and Generate; inert under this server, which never answers `open` in `/api/tracklist`)
+  controls and Generate; inert under this server, which never answers `open` in `/api/tracklist`),
+  `export` (the Rust app's Export sheet: `crates/editor/src/export.rs`, encoding with the FLAME
+  sources vendored in `crates/flame`)
   and `main` (load, render, save, Done, the live poll). `main` is the entry and
   imports the rest.
 - **State that more than one module reassigns lives on `S` in `state.js`**, because an imported

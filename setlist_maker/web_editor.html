@@ -76,6 +76,7 @@
       <button id="finish-now" class="tool" type="button" hidden title="Stop sampling and make the tracklist from what was heard so far">Finish now</button>
       <button id="continue" class="tool" type="button" hidden title="Carry on with the run that stopped early">Continue identifying</button>
       <button id="done" class="tool" type="button">Done</button>
+      <button id="export" class="tool" type="button" hidden title="Make the finished MP3: cover, details and chapters (⌘E)">Export…</button>
       <button id="save" class="tool primary" type="button" disabled title="Save (⌘S)">Save</button>
     </div>
   </header>
@@ -127,6 +128,7 @@
             <div class="ep-text">
               <input id="ep-title" class="ep-field ep-title" type="text" maxlength="200" aria-label="Episode title" placeholder="Episode title" spellcheck="false">
               <input id="ep-artist" class="ep-field ep-artist" type="text" maxlength="200" aria-label="Episode artist" placeholder="Artist" spellcheck="false">
+              <input id="ep-date" class="ep-field ep-artist" type="date" aria-label="Episode date" hidden>
             </div>
           </div>
           <div id="ep-note" class="ep-note"></div>
@@ -214,6 +216,49 @@
           <input id="art-file" type="file" accept="image/*" hidden>
         </div>
       </div>
+    </div>
+  </dialog>
+  <!-- Export (Hindsight only, web/export.js): one of its three panes shows at a time. -->
+  <dialog id="export-dialog" class="sheet" aria-labelledby="export-title">
+    <div class="sheet-head"><h2 id="export-title">Export</h2><button class="xbtn" type="button" data-close aria-label="Close" title="Close (Esc)"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <form id="ex-form">
+      <div id="ex-top">
+        <div id="ex-left">
+          <div id="ex-thumb" class="empty"><svg class="ic" aria-hidden="true"><use href="#i-image"/></svg></div>
+          <button id="ex-cover" class="tbtn" type="button">Choose cover…</button>
+        </div>
+        <div id="ex-fields">
+          <label for="ex-title">Title</label><input id="ex-title" class="ex-in" type="text" maxlength="200" spellcheck="false">
+          <label for="ex-artist">Artist</label><input id="ex-artist" class="ex-in" type="text" maxlength="200" spellcheck="false">
+          <label for="ex-date">Date</label><input id="ex-date" class="ex-in" type="date">
+          <label for="ex-summary">Description</label><textarea id="ex-summary" class="ex-in" rows="3"></textarea>
+        </div>
+      </div>
+      <div id="ex-note" class="ep-note"></div>
+      <div id="ex-choice" role="radiogroup" aria-label="What to export">
+        <label><input id="ex-tags" type="radio" name="ex-what"><span id="ex-tags-label"></span></label>
+        <label><input id="ex-new" type="radio" name="ex-what"><span id="ex-new-label"></span></label>
+      </div>
+      <div id="ex-file">
+        <label for="ex-name">Save as</label>
+        <div class="ex-line"><input id="ex-name" class="ex-in" type="text" spellcheck="false" autocomplete="off" aria-describedby="ex-name-error"><span>.mp3</span></div>
+        <label for="ex-rate">Quality</label>
+        <div class="ex-line"><select id="ex-rate" class="ex-in"></select><span id="ex-size"></span></div>
+        <div id="ex-name-error" class="ex-warn" role="alert" hidden></div>
+        <label id="ex-already" class="ex-warn" hidden><input id="ex-replace" type="checkbox"><span id="ex-already-label"></span></label>
+        <div id="ex-lossy" class="ep-note" hidden>This recording is already compressed, so the MP3 will lose a little more.</div>
+      </div>
+      <div class="ex-foot"><span id="ex-chapters"></span><button class="artbtn" type="button" data-close>Cancel</button><button id="ex-go" class="artbtn on" type="submit">Export MP3</button></div>
+    </form>
+    <div id="ex-progress" hidden>
+      <label id="ex-stage" for="ex-bar"></label>
+      <progress id="ex-bar" max="1"></progress>
+      <div class="ep-note">You can close this and keep working. It carries on in the background.</div>
+      <div class="ex-foot"><button id="ex-stop" class="artbtn danger" type="button">Cancel export</button><button id="ex-hide" class="artbtn on" type="button" data-close>Keep working</button></div>
+    </div>
+    <div id="ex-done" hidden>
+      <div class="ex-made"><svg class="ic" aria-hidden="true"><use href="#i-check-circle"/></svg><div><div id="ex-made"></div><div id="ex-made-sub" class="ep-note"></div></div></div>
+      <div class="ex-foot"><button class="artbtn" type="button" data-close>Close</button><button id="ex-reveal" class="artbtn on" type="button">Show in Finder</button></div>
     </div>
   </dialog>
   <dialog id="ask" class="sheet" aria-labelledby="ask-title">

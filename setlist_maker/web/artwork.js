@@ -1,7 +1,7 @@
 // Row thumbnails, the artwork panel and picker, uploads, the episode cover, Embed.
 
 import { GRADS, S, TL } from "./state.js";
-import { audio, el, epArtist, epTitle, icon, toast } from "./dom.js";
+import { audio, el, epArtist, epDate, epTitle, icon, toast } from "./dom.js";
 import { begin, during } from "./activity.js";
 import { trackName } from "./util.js";
 import { setDirty } from "./history.js";
@@ -518,7 +518,7 @@ dropZone(artDialog, file => { if (!S.liveMode) uploadTrackArt(file); });
 // The file <set>_cover.jpg beside the tracklist, embedded as the MP3's cover
 // by Embed chapters. S.coverVersion / S.coverChoice: see state.js.
 // The MP3's own title (also written as its album) and artist.
-for (const el of [epTitle, epArtist]) {
+for (const el of [epTitle, epArtist, epDate]) {
   el.addEventListener("input", () => setDirty(true));
   el.addEventListener("keydown", e => { if (e.key === "Enter") el.blur(); });
 }
@@ -530,20 +530,28 @@ export function hasUploadedCover() {
 export function renderCover() {
   const src = typeof S.coverChoice === "string" ? artSrc(S.coverChoice)
     : S.coverChoice === undefined && S.coverVersion !== null ? "/api/cover?v=" + S.coverVersion : null;
-  const thumb = document.getElementById("ep-thumb");
-  thumb.style.backgroundImage = src ? "url('" + src + "')" : "";
   document.getElementById("ep-remove").hidden = !src;
-  document.getElementById("embed").hidden = !S.canEmbed;
+  document.getElementById("embed").hidden = !S.canEmbed || S.app;  // the app has Export
+  document.getElementById("export").hidden = !S.app || S.liveMode || !S.tracks.length;
   // No uploaded cover: the thumb shows the starred track's art, or a
   // placeholder, and the note says what Embed will use instead (#62).
   const star = S.tracks.find(t => t.episode_cover && !t.rejected);
-  if (!src && star) thumb.style.backgroundImage = artFor(star, S.tracks.indexOf(star));
+  const thumb = document.getElementById("ep-thumb");
+  thumb.style.backgroundImage = src ? "url('" + src + "')" : star ? artFor(star, S.tracks.indexOf(star)) : "";
   thumb.classList.toggle("auto", !src && !!star);
   thumb.classList.toggle("empty", !src && !star);
-  document.getElementById("ep-note").textContent = src
+  // The sheet shows the picture the MP3 will most likely get, chosen or not.
+  const sheetThumb = document.getElementById("ex-thumb"), art = setArt();
+  sheetThumb.style.backgroundImage = art;
+  sheetThumb.classList.toggle("empty", !art);
+  coverNote(src
     ? (typeof S.coverChoice === "string" ? "Your cover — Save to keep it." : "Your uploaded cover.")
     : star ? "Uses the artwork of " + trackName(star) + "."
-    : "Uses the first track with artwork. Drop an image here to use your own.";
+    : "Uses the first track with artwork. Drop an image here to use your own.");
+}
+
+function coverNote(words) {
+  document.getElementById("ep-note").textContent = document.getElementById("ex-note").textContent = words;
 }
 
 // The set's own picture, for the player bar while nothing plays (#62): the
@@ -559,7 +567,7 @@ export function setArt() {
 
 export async function uploadCover(file) {
   if (S.liveMode) return;
-  document.getElementById("ep-note").textContent = "Uploading…";
+  coverNote("Uploading…");
   try {
     S.coverChoice = await uploadImage(file);
     S.tracks.forEach(t => { t.episode_cover = false; });  // one episode cover
@@ -586,7 +594,8 @@ document.getElementById("ep-remove").onclick = () => {
 // unsaved page is saved first. The MP3 is rewritten in place while the
 // player may be streaming it, so playback stops and reloads around it.
 export let embedding = false;
-document.getElementById("embed").onclick = async () => {
+document.getElementById("embed").onclick = () => embedChapters();
+export async function embedChapters() {
   if (S.liveMode || embedding) return;
   if (S.dirty && !(await save())) return;
   const btn = document.getElementById("embed");
@@ -612,13 +621,18 @@ document.getElementById("embed").onclick = async () => {
     embedding = false;
     btn.disabled = false;
     btn.textContent = "Embed chapters in MP3";
-    audio.src = "/api/audio?v=" + Date.now();
-    audio.addEventListener("loadedmetadata", () => {
-      audio.currentTime = at;
-      if (wasPlaying) audio.play();
-    }, { once: true });
+    reloadAudio(at, wasPlaying);
   }
-};
+}
+
+// The file under the player was rewritten: load it again, where it was.
+export function reloadAudio(at = audio.currentTime || 0, play = !audio.paused) {
+  audio.src = "/api/audio?v=" + Date.now();
+  audio.addEventListener("loadedmetadata", () => {
+    audio.currentTime = at;
+    if (play) audio.play();
+  }, { once: true });
+}
 document.getElementById("art-url-use").onclick = () => useTypedUrl();
 artUrlEl.addEventListener("keydown", e => {
   if (e.key === "Enter") { e.preventDefault(); useTypedUrl(); }

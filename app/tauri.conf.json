@@ -20,7 +20,8 @@
       { "ext": ["mp3"], "name": "MP3 audio", "role": "Viewer", "mimeType": "audio/mpeg" },
       { "ext": ["m4a"], "name": "MPEG-4 audio", "role": "Viewer", "mimeType": "audio/mp4" },
       { "ext": ["wav"], "name": "WAV audio", "role": "Viewer", "mimeType": "audio/wav" },
-      { "ext": ["flac"], "name": "FLAC audio", "role": "Viewer", "mimeType": "audio/flac" }
+      { "ext": ["flac"], "name": "FLAC audio", "role": "Viewer", "mimeType": "audio/flac" },
+      { "ext": ["aiff", "aif"], "name": "AIFF audio", "role": "Viewer", "mimeType": "audio/aiff" }
     ]
   }
 }

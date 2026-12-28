@@ -18,7 +18,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
-use id3::frame::{Chapter as Chap, Content, Picture, PictureType, TableOfContents};
+use id3::frame::{Chapter as Chap, Comment, Content, Picture, PictureType, TableOfContents};
 use id3::{Encoder, Encoding, Frame, Tag, TagLike, Version};
 
 use crate::model::fileio::atomic_replace;
@@ -38,6 +38,10 @@ pub struct Chapter {
 pub struct Episode {
     pub title: Option<String>,
     pub artist: Option<String>,
+    /// `YYYY-MM-DD`.
+    pub date: Option<String>,
+    /// The set's description, as the file's comment.
+    pub description: Option<String>,
     /// Replaces every top-level picture when given.
     pub cover: Option<Vec<u8>>,
 }
@@ -143,6 +147,24 @@ pub fn embed(path: &Path, episode: &Episode, chapters: &[Chapter]) -> Result<Wri
     }
     if let Some(artist) = filled(&episode.artist) {
         tag.set_artist(artist);
+    }
+    let date = filled(&episode.date).map(parse_date);
+    if let Some((y, m, d)) = date.and_then(|d| Some((d.year?, d.month?, d.day?))) {
+        // v2.3's pair for a date; a recorder's time of day would belong to its own date.
+        for id in ["TYER", "TDAT", "TIME"] {
+            tag.remove(id);
+        }
+        tag.add_frame(Frame::text("TYER", format!("{y:04}")));
+        tag.add_frame(Frame::text("TDAT", format!("{d:02}{m:02}")));
+    }
+    if let Some(text) = filled(&episode.description) {
+        // The one without a name of its own; a program's (iTunNORM) stays.
+        tag.remove_comment(Some(""), None);
+        tag.add_frame(Comment {
+            lang: "eng".into(),
+            description: String::new(),
+            text: text.into(),
+        });
     }
 
     let ids: Vec<String> = (0..chapters.len()).map(|i| format!("chp{i:03}")).collect();

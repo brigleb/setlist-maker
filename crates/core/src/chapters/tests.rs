@@ -50,6 +50,8 @@ fn episode() -> Episode {
     Episode {
         title: Some("September 28, 2026".into()),
         artist: Some("DJ Disarray".into()),
+        date: Some("2026-09-28".into()),
+        description: Some("Soul, jazz — and déjà vu.".into()),
         cover: Some(vec![0xCD; 300]),
     }
 }
@@ -157,6 +159,7 @@ fn episode_text_is_top_level_and_blank_leaves_the_file_alone() {
         title: Some("  ".into()),
         artist: None,
         cover: None,
+        ..Episode::default()
     };
     embed(&f, &blank, &chapters(2)).unwrap();
     let bytes = fs::read(&f).unwrap();
@@ -419,4 +422,39 @@ fn the_reader_and_the_crate_agree_on_what_was_written() {
     assert_eq!(tag.version(), Version::Id3v23);
     assert_eq!(tag.chapters().count(), 2);
     assert_eq!(tag.title(), Some("September 28, 2026"));
+}
+
+#[test]
+fn the_date_and_description_are_written_and_a_programs_comment_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = mp3(dir.path());
+    let mut tag = Tag::read_from_path(&f).unwrap();
+    let comment = |description: &str, text: &str| id3::frame::Comment {
+        lang: "eng".into(),
+        description: description.into(),
+        text: text.into(),
+    };
+    tag.add_frame(comment("iTunNORM", "0000"));
+    tag.add_frame(comment("", "from the recorder"));
+    tag.write_to_path(&f, Version::Id3v23).unwrap();
+
+    embed(&f, &episode(), &chapters(2)).unwrap();
+    let tag = Tag::read_from_path(&f).unwrap();
+    let text = |id| tag.get(id).and_then(|f| f.content().text()).unwrap();
+    assert_eq!((text("TYER"), text("TDAT")), ("2026", "2809"));
+    let mut comments: Vec<_> = tag
+        .comments()
+        .map(|c| (c.description.as_str(), c.text.as_str()))
+        .collect();
+    comments.sort();
+    assert_eq!(
+        comments,
+        [("", "Soul, jazz — and déjà vu."), ("iTunNORM", "0000")]
+    );
+
+    // Blank leaves what's there.
+    embed(&f, &Episode::default(), &chapters(2)).unwrap();
+    let tag = Tag::read_from_path(&f).unwrap();
+    assert_eq!(tag.comments().count(), 2);
+    assert!(tag.get("TYER").is_some());
 }

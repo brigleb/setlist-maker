@@ -19,6 +19,7 @@ import { dialogOpen, sheet } from "./dialog.js";
 import { renderTimeline, selectTrack, zoomAll, zoomBy, zoomToTrack } from "./grid.js";
 import { focusSelected, renderList, startEdit } from "./list.js";
 import { save } from "./main.js";
+import { openExport } from "./export.js";
 import { openPalette } from "./palette.js";
 import { selectedMenu } from "./commands.js";
 import { clearMulti } from "./selection.js";
@@ -90,10 +91,11 @@ export const KEYMAP = [
   { group: "Timeline", keys: ["=", "-"], label: "Zoom in / out",
     match: punct(["=", "+", "-"]), run: e => zoomBy(e.key === "-" ? 2 : 0.5) },
   // ---- the set ----
-  // ⌘K, ⌘S and ⌘Z are handled ahead of the table (see the handler); they are
+  // ⌘K, ⌘S, ⌘E and ⌘Z are handled ahead of the table (see the handler); they are
   // listed here so the sheet shows them.
   { group: "Set", keys: ["⌘K"], label: "Find a command, a track, or a time like 1:23:45", match: () => false },
   { group: "Set", keys: ["⌘S"], label: "Save", match: () => false },
+  { group: "Set", keys: ["⌘E"], label: "Export the MP3 (in the app)", match: () => false },
   { group: "Set", keys: ["⌘Z", "⇧⌘Z"], label: "Undo / redo", match: () => false },
   { group: "Set", keys: ["?"], label: "Show these shortcuts", match: punct(["?"]), run: () => openSheet() },
   { group: "Set", keys: ["Esc"], label: "Close a panel, cancel an edit or a drag, or select just one track again",
@@ -222,6 +224,13 @@ document.addEventListener("keydown", (e) => {
     if (S.liveMode) return;
     if (isField(f)) f.blur();
     setTimeout(() => save(), 0);
+    return;
+  }
+  // ⌘E exports, from a field too, committing it first as ⌘S does.
+  if (S.app && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "e") {
+    e.preventDefault();
+    if (isField(f)) f.blur();
+    setTimeout(() => openExport(), 0);
     return;
   }
   if (typing) return;

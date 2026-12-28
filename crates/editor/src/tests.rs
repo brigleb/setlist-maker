@@ -145,6 +145,7 @@ fn fixture_with(audio_cap: Option<u64>) -> Fixture {
         audio_cap,
         find_claude: Box::new(|| None),
         on_close: Box::new(move || *c.lock().unwrap() = true),
+        reveal: Box::new(|_| {}),
     };
     Fixture {
         editor: Editor::new(config),
@@ -336,7 +337,7 @@ fn a_save_writes_the_files_learns_the_correction_and_bumps_the_revision_on_a_reo
     assert!(corrections.contains("Harder Better"));
     assert_eq!(
         f.tracklist()["episode"],
-        json!({"title": "Ep 1", "artist": "DJ X"})
+        json!({"title": "Ep 1", "artist": "DJ X", "date": ""})
     );
 
     // An insert re-sorts, so the revision moves and the old one is refused.
@@ -855,4 +856,191 @@ fn the_peaks_are_the_recordings() {
     let r = f.get("/api/peaks");
     assert_eq!(r.status, 200);
     assert_eq!(&r.body_bytes()[..4], b"SMPK");
+}
+
+// ---- export ----
+
+trait Json {
+    fn json(self) -> Value;
+}
+
+impl Json for Reply {
+    fn json(self) -> Value {
+        serde_json::from_slice(&self.body_bytes()).unwrap()
+    }
+}
+
+/// A few seconds of 16-bit stereo tone.
+fn wav(path: &Path, seconds: u32) {
+    let mut data: Vec<u8> = Vec::new();
+    for i in 0..48_000 * seconds {
+        let s = ((f64::from(i) * 0.05).sin() * 12_000.0) as i16;
+        data.extend(s.to_le_bytes());
+        data.extend(s.to_le_bytes());
+    }
+    let size = data.len() as u32;
+    let mut b: Vec<u8> = b"RIFF".to_vec();
+    b.extend((36 + size).to_le_bytes());
+    b.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
+    b.extend(48_000u32.to_le_bytes());
+    b.extend(192_000u32.to_le_bytes());
+    b.extend(b"\x04\0\x10\0data");
+    b.extend(size.to_le_bytes());
+    b.extend(data);
+    fs::write(path, b).unwrap();
+}
+
+impl Fixture {
+    /// `sample_set`, whose recording is a WAV.
+    fn wav_set(&self, seconds: u32) -> PathBuf {
+        let tracklist = self.sample_set();
+        fs::remove_file(self.path("set.mp3")).unwrap();
+        wav(&self.path("set.wav"), seconds);
+        self.open(&tracklist);
+        self.path("set.mp3")
+    }
+
+    /// Waits for the export to end.
+    fn exported(&self) -> Value {
+        let since = Instant::now();
+        loop {
+            let job = self.get("/api/export/job").json();
+            if job["state"] != "running" {
+                return job;
+            }
+            assert!(since.elapsed() < Duration::from_secs(60), "{job}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn leftovers(&self) -> Vec<String> {
+        fs::read_dir(self.dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".tmp"))
+            .collect()
+    }
+}
+
+#[test]
+fn a_wav_exports_as_a_new_mp3_with_its_chapters_and_tags() {
+    let f = fixture();
+    let mp3 = f.wav_set(4);
+    let before = fs::read(f.path("set.wav")).unwrap();
+    let info = f.get("/api/export").json();
+    assert_eq!(info["tags"], Value::Null);
+    assert_eq!(info["from"]["name"], "set.wav");
+    assert_eq!(info["from"]["seconds"], 4.0);
+    assert_eq!(info["from"]["lossless"], true);
+    assert_eq!(
+        (&info["name"], &info["bitrate"]),
+        (&json!("set"), &json!(128))
+    );
+
+    let saved = f.post(
+        "/api/save",
+        json!({
+            "summary": "An evening of it.",
+            "episode": {"title": "Keys", "artist": "DJ", "date": "2026-12-23"},
+        }),
+    );
+    assert_eq!(saved.status, 200);
+    let started = f.post("/api/export", json!({"name": "set", "bitrate": 128}));
+    assert_eq!(started.status, 200);
+    let job = f.exported();
+    assert_eq!(job["state"], "done", "{job}");
+    assert_eq!(
+        (&job["name"], &job["chapters"]),
+        (&json!("set.mp3"), &json!(4))
+    );
+    assert_eq!(job["cover"], true);
+    assert_eq!(job["size"], fs::metadata(&mp3).unwrap().len());
+
+    let bytes = fs::read(&mp3).unwrap();
+    assert_eq!(&bytes[..4], b"ID3\x03");
+    let holds = |id: &[u8]| bytes.windows(4).any(|w| w == id);
+    for id in [b"CHAP", b"CTOC", b"APIC", b"TYER", b"COMM", b"Info"] {
+        assert!(holds(id), "{}", String::from_utf8_lossy(id));
+    }
+    let seconds = hindsight_core::audio::undecoded_seconds(&mp3).unwrap();
+    assert!((seconds - 4.0).abs() < 1e-3, "{seconds}");
+    assert_eq!(
+        fs::read(f.path("set.wav")).unwrap(),
+        before,
+        "never touched"
+    );
+    assert!(f.leftovers().is_empty());
+}
+
+#[test]
+fn an_export_never_replaces_a_file_without_being_told_to() {
+    let f = fixture();
+    let mp3 = f.wav_set(1);
+    fs::write(&mp3, b"theirs").unwrap();
+    let there = f.get("/api/export?name=set").json();
+    assert_eq!(
+        (&there["already"]["name"], &there["already"]["size"]),
+        (&json!("set.mp3"), &json!(6))
+    );
+    assert_eq!(
+        f.get("/api/export?name=other").json()["already"],
+        Value::Null
+    );
+    assert_eq!(f.get("/api/export?name=..%2Fx").json()["ok"], false);
+
+    let ask = |body| f.post("/api/export", body).status;
+    assert_eq!(ask(json!({"name": "set", "bitrate": 128})), 409);
+    assert_eq!(ask(json!({"name": "../set", "bitrate": 128})), 400);
+    assert_eq!(ask(json!({"name": "new", "bitrate": 127})), 400);
+    assert_eq!(fs::read(&mp3).unwrap(), b"theirs");
+    assert_eq!(
+        ask(json!({"name": "set", "bitrate": 128, "replace": true})),
+        200
+    );
+    assert_eq!(f.exported()["state"], "done");
+    assert_ne!(fs::read(&mp3).unwrap(), b"theirs");
+}
+
+#[test]
+fn a_cancelled_export_leaves_nothing_and_another_can_start() {
+    let f = fixture();
+    let mp3 = f.wav_set(120);
+    let start = || {
+        f.post("/api/export", json!({"name": "set", "bitrate": 128}))
+            .status
+    };
+    assert_eq!(start(), 200);
+    assert_eq!(start(), 409, "one at a time");
+    f.post("/api/export/cancel", json!({}));
+    assert_eq!(f.exported()["state"], "cancelled");
+    assert!(!mp3.exists());
+    assert!(f.leftovers().is_empty());
+    assert_eq!(f.post("/api/export/reveal", json!({})).status, 409);
+    assert_eq!(start(), 200);
+    // Closing the window ends it too.
+    f.post("/api/close", json!({}));
+    assert!(*f.closed.lock().unwrap());
+    assert_eq!(f.exported()["state"], "cancelled");
+}
+
+#[test]
+fn an_mp3_set_offers_its_tags_and_the_wav_beside_it_only_if_its_the_same_length() {
+    let f = fixture();
+    let tracklist = f.sample_set();
+    f.open(&tracklist);
+    let info = f.get("/api/export").json();
+    assert_eq!(
+        (&info["tags"], &info["from"]),
+        (&json!("set.mp3"), &Value::Null)
+    );
+    assert_eq!(
+        f.post("/api/export", json!({"name": "new", "bitrate": 128}))
+            .status,
+        400
+    );
+
+    wav(&f.path("set.wav"), 5); // the clip is 12s
+    assert_eq!(f.get("/api/export").json()["from"], Value::Null);
+    wav(&f.path("set.wav"), 12);
+    assert_eq!(f.get("/api/export").json()["from"]["name"], "set.wav");
 }

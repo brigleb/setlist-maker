@@ -28,6 +28,7 @@ import { nextTrack, playAt, playFrom, playSelected, prevTrack, skip, toggleFollo
 import { mergeBlocked, mergeInto, mergeSelection, mergeWords, moveStart, restoreSelection, setNames, splitAt, startOf,
   tidyTitles, tidyable } from "./edits.js";
 import { identifyAt, sampleAt } from "./inspector.js";
+import { openExport } from "./export.js";
 import { hasArtwork, setEpisodeCover, showArtwork } from "./artwork.js";
 import { selectTrack, timeAt, zoomAll, zoomBy, zoomToTrack } from "./grid.js";
 import { addBelow, focusSelected, startEdit } from "./list.js";
@@ -196,6 +197,7 @@ export const COMMANDS = [
     when: () => (!shown("ep-remove") ? false : S.liveMode ? LIVE : true), run: () => button("ep-remove").click() },
   { id: "embed", group: "Set", label: "Embed chapters in the MP3", when: () => shown("embed"),
     run: () => { showTab("set"); button("embed").click(); } },
+  { id: "export", group: "Set", label: "Export the MP3…", keys: ["⌘E"], when: () => shown("export"), run: () => openExport() },
   { id: "shortcuts", group: "Set", label: "Show the keyboard shortcuts", keys: ["?"], when: () => true, run: () => openSheet() },
   { id: "done", group: "Set", label: "Done: close the editor", when: () => true, run: () => button("done").click() },
 ];

@@ -7,6 +7,7 @@
 use std::fs::File;
 use std::path::Path;
 
+use symphonia::core::audio::conv::ConvertibleSample;
 use symphonia::core::codecs::CodecParameters;
 use symphonia::core::codecs::audio::well_known::CODEC_ID_MP3;
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
@@ -76,6 +77,11 @@ impl Decoder {
         self.rate
     }
 
+    /// 0 when the file doesn't say until it's decoded (some MP4s).
+    pub fn channels(&self) -> usize {
+        self.channels
+    }
+
     /// The length the container states: a WAV, FLAC or MP4 header, or an MP3's Xing, Info or
     /// VBRI frame. `None` when it only estimates one.
     pub fn stated_frames(&self) -> Option<u64> {
@@ -93,9 +99,12 @@ impl Decoder {
         Ok(())
     }
 
-    /// The next decoded chunk, appended to `out` interleaved, with its first frame's position.
+    /// The next decoded chunk, in `out` interleaved, with its first frame's position.
     /// `None` at the end. A packet that fails to decode is skipped, as rodio skips it.
-    fn next_chunk(&mut self, out: &mut Vec<i16>) -> Result<Option<(i64, usize)>, AudioError> {
+    fn next_chunk<S: ConvertibleSample>(
+        &mut self,
+        out: &mut Vec<S>,
+    ) -> Result<Option<(i64, usize)>, AudioError> {
         loop {
             let packet = match self.format.next_packet() {
                 Ok(Some(p)) => p,
@@ -122,9 +131,16 @@ impl Decoder {
         }
     }
 
+    /// Replaces `out` with the next decoded samples, every channel interleaved, at 32 bits (so a
+    /// 24-bit recording keeps all of them). False at the end.
+    pub fn next_samples(&mut self, out: &mut Vec<i32>) -> Result<bool, AudioError> {
+        out.clear();
+        Ok(self.next_chunk(out)?.is_some())
+    }
+
     /// How many frames decode from here to the end.
     pub fn count_remaining_frames(&mut self) -> Result<u64, AudioError> {
-        let mut buf = Vec::new();
+        let mut buf: Vec<i16> = Vec::new();
         let mut frames = 0;
         while let Some((_, n)) = self.next_chunk(&mut buf)? {
             frames += n as u64;
@@ -180,7 +196,7 @@ impl Decoder {
             self.seek(first.saturating_sub(PREROLL))?;
         }
         let mut done = 0;
-        let mut buf = Vec::new();
+        let mut buf: Vec<i16> = Vec::new();
         while done < count {
             buf.clear();
             let Some((at, _)) = self.next_chunk(&mut buf)? else {

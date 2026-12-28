@@ -1,7 +1,7 @@
 // Entry point: load, render, save, Done, and the live (--watch) poll.
 
 import { S, TL } from "./state.js";
-import { audio, autosizeSummary, el, epArtist, epTitle, summaryEl, toast } from "./dom.js";
+import { audio, autosizeSummary, el, epArtist, epDate, epTitle, summaryEl, toast } from "./dom.js";
 import { ask } from "./dialog.js";
 import { playingIndex, setDuration, trackIndexAt, windowFor } from "./model.js";
 import { markSaved, resetHistory, syncSaveState } from "./history.js";
@@ -13,6 +13,7 @@ import { closeArtwork, renderCover } from "./artwork.js";
 import { done as appDone, hideDropScreen, showDropScreen, syncRunControls } from "./app.js";
 import "./util.js";
 import "./edits.js";
+import "./export.js";
 import "./inspector.js";
 import "./issues.js";
 import "./keys.js";
@@ -80,6 +81,8 @@ export async function load() {
   autosizeSummary();
   epTitle.value = (data.episode && data.episode.title) || "";
   epArtist.value = (data.episode && data.episode.artist) || "";
+  epDate.value = (data.episode && data.episode.date) || "";
+  epDate.hidden = !S.app;
   S.coverVersion = data.cover === undefined ? null : data.cover;
   S.coverChoice = undefined;
   S.canEmbed = !!data.can_embed;
@@ -134,7 +137,7 @@ export async function doSave() {
   const startAt = t => (starts.has(t) ? starts.get(t) : t.timestamp);
   const merged = S.tracks.some(t => startAt(t) !== t.timestamp);
   const payload = { revision: revision, summary: summaryEl.value,
-                    episode: { title: epTitle.value, artist: epArtist.value },
+                    episode: { title: epTitle.value, artist: epArtist.value, ...(S.app ? { date: epDate.value } : {}) },
                     tracks: S.tracks.map(t => {
     const edit = t._new ? { artist: t.artist, title: t.title, timestamp: startAt(t),
                             rejected: !!t.rejected, episode_cover: !!t.episode_cover }
@@ -230,7 +233,7 @@ export function setLive(on) {
   S.liveMode = on;
   document.body.classList.toggle("live", on);
   summaryEl.readOnly = on;
-  epTitle.readOnly = epArtist.readOnly = on;
+  epTitle.readOnly = epArtist.readOnly = epDate.readOnly = on;
   if (on && !S.livePoll) S.livePoll = setInterval(pollLive, 3000);
   if (!on && S.livePoll) { clearInterval(S.livePoll); S.livePoll = null; }
 }

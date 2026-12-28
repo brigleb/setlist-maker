@@ -5,6 +5,7 @@
 pub mod api;
 mod assets;
 mod claude;
+mod export;
 mod http;
 mod range;
 mod routes;
@@ -44,6 +45,8 @@ pub struct Config {
     pub find_claude: Box<dyn Fn() -> Option<PathBuf> + Send + Sync>,
     /// Closes the window (the app); `serve` has none.
     pub on_close: Box<dyn Fn() + Send + Sync>,
+    /// Shows a file in Finder.
+    pub reveal: Box<dyn Fn(&Path) + Send + Sync>,
 }
 
 impl Config {
@@ -60,6 +63,15 @@ impl Config {
             audio_cap: None,
             find_claude: Box::new(|| None),
             on_close: Box::new(|| {}),
+            reveal: Box::new(|path| {
+                let shown = std::process::Command::new("open")
+                    .arg("-R")
+                    .arg(path)
+                    .status();
+                if let Err(e) = shown {
+                    log::warn!("can't show {} in Finder: {e}", path.display());
+                }
+            }),
         })
     }
 }
@@ -84,6 +96,7 @@ pub struct Editor {
     state: Mutex<State>,
     /// Held by saves and embeds, which both write the set's files from its tracklist.
     pub(crate) writing: Mutex<()>,
+    pub(crate) exports: export::Exports,
     claude: OnceLock<Option<PathBuf>>,
     /// When this window last asked Shazam (a run or a click), so a new sampler waits its turn.
     last_shazam: Mutex<Option<std::time::Instant>>,
@@ -101,6 +114,7 @@ impl Editor {
                 pending: None,
             }),
             writing: Mutex::new(()),
+            exports: export::Exports::default(),
             claude: OnceLock::new(),
             last_shazam: Mutex::new(None),
         });

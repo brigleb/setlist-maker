@@ -22,11 +22,13 @@ use super::uploads::set_stem;
 /// One line in a podcast app's header; nothing longer is a title.
 pub const MAX_TAG_LENGTH: usize = 200;
 
-/// The set's title and artist. Empty means "write nothing".
+/// The set's title, artist and date. Empty means "write nothing".
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EpisodeTags {
     pub title: String,
     pub artist: String,
+    /// `YYYY-MM-DD`.
+    pub date: String,
 }
 
 /// Where this set's episode title and artist live (may not exist).
@@ -53,27 +55,47 @@ fn clean_str(s: &str) -> String {
     one_line.chars().take(MAX_TAG_LENGTH).collect()
 }
 
+/// A `YYYY-MM-DD` that's a real date; anything else is blank.
+pub fn clean_date(value: Option<&Value>) -> String {
+    let date = clean_tag(value);
+    match NaiveDate::parse_from_str(&date, "%Y-%m-%d") {
+        Ok(d) if (1..=9999).contains(&d.year()) => d.format("%Y-%m-%d").to_string(),
+        _ => String::new(),
+    }
+}
+
 /// `^(\d{4})-(\d{2})-(\d{2})(?!\d)`, the lookahead done by hand (the regex crate has none).
 static DATE_PREFIX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^([0-9]{4})-([0-9]{2})-([0-9]{2})").unwrap());
 static DIGIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d").unwrap());
 
-/// The date a set's name starts with, as "September 23, 2026"; else blank.
-pub fn default_title(tracklist_path: &Path) -> String {
+/// The date a set's name starts with.
+fn date_in_name(tracklist_path: &Path) -> Option<NaiveDate> {
     let stem = set_stem(tracklist_path);
-    let Some(m) = DATE_PREFIX.captures(&stem) else {
-        return String::new();
-    };
+    let m = DATE_PREFIX.captures(&stem)?;
     if DIGIT.is_match(&stem[m[0].len()..]) {
-        return String::new();
+        return None;
     }
     let date = NaiveDate::from_ymd_opt(
         m[1].parse().unwrap_or(0),
         m[2].parse().unwrap_or(0),
         m[3].parse().unwrap_or(0),
     );
-    // Python's `date` has no year 0, and writes the year unpadded (`999`, not `0999`).
+    // Python's `date` has no year 0.
     date.filter(|d| d.year() >= 1)
+}
+
+/// The date a set's name starts with, as "2026-09-23"; else blank.
+pub fn default_date(tracklist_path: &Path) -> String {
+    date_in_name(tracklist_path)
+        .map(|d| d.format("%Y-%m-%d").to_string())
+        .unwrap_or_default()
+}
+
+/// The date a set's name starts with, as "September 23, 2026"; else blank.
+pub fn default_title(tracklist_path: &Path) -> String {
+    // Python writes the year unpadded (`999`, not `0999`).
+    date_in_name(tracklist_path)
         .map(|d| format!("{} {}, {}", d.format("%B"), d.day(), d.year()))
         .unwrap_or_default()
 }
@@ -138,23 +160,38 @@ pub fn episode_tags_in(config_dir: &Path, tracklist_path: &Path) -> EpisodeTags 
             Some(v) => clean_tag(Some(v)),
             None => remembered_artist_in(config_dir),
         },
+        date: match saved.get("date") {
+            Some(v) => clean_date(Some(v)),
+            None => default_date(tracklist_path),
+        },
     }
 }
 
 /// Stores the set's title and artist, and remembers the artist for the next set. The file is
-/// only rewritten when it would change.
+/// only rewritten when it would change. `date` is `None` to leave the saved one alone; one that
+/// is just the set's own isn't stored, so the file stays as Python wrote it.
 pub fn save_episode_tags_in(
     config_dir: &Path,
     tracklist_path: &Path,
     title: &str,
     artist: &str,
+    date: Option<&str>,
 ) -> io::Result<()> {
     let artist = clean_str(artist);
     let mut tags = Map::new();
     tags.insert("title".into(), Value::String(clean_str(title)));
     tags.insert("artist".into(), Value::String(artist.clone()));
     let path = episode_path_for(tracklist_path);
-    if read_object(&path) != tags {
+    let saved = read_object(&path);
+    let date = match date {
+        Some(d) if d == default_date(tracklist_path) => None,
+        Some(d) => Some(Value::String(d.into())),
+        None => saved.get("date").cloned(),
+    };
+    if let Some(date) = date {
+        tags.insert("date".into(), date);
+    }
+    if saved != tags {
         write_object(&path, &tags)?;
     }
     remember_artist_in(config_dir, &artist);
@@ -168,7 +205,7 @@ pub fn episode_tags(tracklist_path: &Path) -> EpisodeTags {
 
 /// [`save_episode_tags_in`] with the real config folder.
 pub fn save_episode_tags(tracklist_path: &Path, title: &str, artist: &str) -> io::Result<()> {
-    save_episode_tags_in(&config_dir(), tracklist_path, title, artist)
+    save_episode_tags_in(&config_dir(), tracklist_path, title, artist, None)
 }
 
 #[cfg(test)]
@@ -195,10 +232,14 @@ mod tests {
             self.dir.path().join(name)
         }
         fn tags(&self, name: &str) -> EpisodeTags {
-            episode_tags_in(&self.config(), &self.set(name))
+            // The date has its own test.
+            EpisodeTags {
+                date: String::new(),
+                ..episode_tags_in(&self.config(), &self.set(name))
+            }
         }
         fn save(&self, name: &str, title: &str, artist: &str) {
-            save_episode_tags_in(&self.config(), &self.set(name), title, artist).unwrap();
+            save_episode_tags_in(&self.config(), &self.set(name), title, artist, None).unwrap();
         }
     }
 
@@ -206,7 +247,28 @@ mod tests {
         EpisodeTags {
             title: title.into(),
             artist: artist.into(),
+            date: String::new(),
         }
+    }
+
+    #[test]
+    fn the_date_is_the_names_until_another_is_saved() {
+        let env = Env::new();
+        let path = env.set(SET);
+        let date = || episode_tags_in(&env.config(), &path).date;
+        let save = |d| save_episode_tags_in(&env.config(), &path, "T", "A", d).unwrap();
+        assert_eq!(date(), "2026-09-23");
+        save(Some("2026-09-23"));
+        let raw = fs::read_to_string(episode_path_for(&path)).unwrap();
+        assert!(!raw.contains("date"), "the set's own date isn't stored");
+        save(Some("2026-09-24"));
+        save(None); // a page that doesn't know about dates
+        assert_eq!(date(), "2026-09-24");
+        save(Some(""));
+        assert_eq!(date(), "", "a cleared date stays blank");
+        assert_eq!(clean_date(Some(&json!("2026-02-30"))), "");
+        assert_eq!(clean_date(Some(&json!("junk"))), "");
+        assert_eq!(default_date(&env.set("Keys_tracklist.md")), "");
     }
 
     #[test]

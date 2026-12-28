@@ -176,7 +176,7 @@ body.live .histbtn { display:none; }
 #artwork-url input, #art-search input { min-width:0; flex:1; font:inherit; font-size:13px; padding:6px 9px; border:1px solid var(--input-border);
   border-radius:6px; background:var(--card); color:var(--text); }
 #artwork-upload { display:flex; gap:10px; align-items:center; color:var(--muted); font-size:12px; }
-#art-dialog.drop #art-frame, #episode.drop { outline:3px dashed var(--accent); outline-offset:3px; }
+#art-dialog.drop #art-frame, #export-dialog.drop #ex-thumb, #episode.drop { outline:3px dashed var(--accent); outline-offset:3px; }
 #episode { display:flex; flex-direction:column; gap:8px; border-radius:8px; }
 .ep-row { display:flex; align-items:center; gap:12px; }
 #ep-thumb { width:56px; height:56px; border-radius:8px; flex:none; background-size:cover; background-position:center; background-color:var(--player-thumb);
@@ -519,6 +519,42 @@ body.closed { display:flex; align-items:center; justify-content:center; }
 .pal-none { color:var(--muted); font-size:13px; padding:14px 10px; }
 #pal-foot { display:flex; gap:16px; padding:8px 16px; border-top:1px solid var(--line); color:var(--muted); font-size:11px; flex:none; }
 #pal-foot kbd { font-size:10px; padding:0 4px; }
+
+/* ---- Export (Hindsight only) ---- */
+#export-dialog { width:600px; overflow:auto; }
+#export-dialog .ic { flex:none; }
+#ex-form, #ex-progress, #ex-done { display:flex; flex-direction:column; gap:12px; font-size:13px; }
+#ex-top { display:flex; gap:18px; }
+#ex-left { display:flex; flex-direction:column; gap:8px; flex:none; width:148px; }
+#ex-thumb { width:148px; height:148px; border-radius:10px; background-size:cover; background-position:center; background-color:var(--player-thumb);
+  display:grid; place-items:center; color:var(--muted); font-size:28px; }
+#ex-thumb .ic { display:none; }
+#ex-thumb.empty { background-color:transparent; border:1.5px dashed var(--btn-border); }
+#ex-thumb.empty .ic { display:block; }
+#ex-cover { text-align:center; }
+#ex-fields, #ex-file { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:8px 12px; align-items:center; }
+#ex-fields { flex:1; min-width:0; align-content:start; }
+#ex-fields label, #ex-file > label[for] { color:var(--muted); text-align:right; }
+#ex-fields label[for="ex-summary"] { align-self:start; padding-top:6px; }
+.ex-in { font:inherit; color:var(--text); background:var(--bg); border:1px solid var(--btn-border); border-radius:var(--r-ctl); min-width:0; height:var(--ctl-h); padding:0 9px; }
+textarea.ex-in { height:auto; padding:6px 9px; resize:vertical; line-height:1.4; }
+.ex-in:focus { outline:2px solid var(--accent); outline-offset:-1px; }
+#ex-date, #ex-rate { justify-self:start; }
+#ex-choice { display:flex; flex-direction:column; gap:6px; }
+#ex-choice label, #ex-already { display:flex; gap:8px; align-items:baseline; }
+#ex-choice, #ex-file { border-top:1px solid var(--line); padding-top:12px; }
+#ex-choice:not([hidden]) + #ex-file { border-top:none; padding-top:0; }
+.ex-line { display:flex; align-items:center; gap:8px; min-width:0; color:var(--muted); }
+#ex-name { flex:1; }
+.ex-warn, #ex-lossy { grid-column:2; }
+.ex-warn { color:var(--warn); line-height:1.35; }
+.ex-foot { display:flex; align-items:center; justify-content:flex-end; gap:8px; margin-top:4px; }
+#ex-chapters { margin-right:auto; color:var(--muted); }
+#ex-stage { font-variant-numeric:tabular-nums; }
+#ex-bar { width:100%; height:8px; accent-color:var(--accent); }
+.ex-made { display:flex; align-items:center; gap:12px; overflow-wrap:anywhere; }
+.ex-made .ic { font-size:28px; color:var(--ok); }
+#ex-made { font-weight:600; font-size:14px; }
 
 /* ---- the context menu (#59): a modal <dialog> with a clear backdrop ---- */
 #menu { position:fixed; inset:auto; margin:0; padding:5px; border:1px solid var(--btn-border); border-radius:9px;

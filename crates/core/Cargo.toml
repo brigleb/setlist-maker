@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+hindsight-flame = { path = "../flame" }
 base64 = "0.22"
 # The FFT shazamio-core uses; current SongRec's realfft isn't known to give the same bits.
 # Cargo.lock pins it, and the signature test checks the bytes.
@@ -32,7 +33,7 @@ serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 sha2 = "0.10"
 # 0.6 rather than 0.5: the same PCM for every MP3 (spike 2). `id3v2`, or an MP3 that starts
 # with an ID3 tag won't open.
-symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "aac", "alac", "flac", "pcm", "wav", "isomp4", "opt-simd", "id3v2"] }
+symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "aac", "alac", "flac", "pcm", "wav", "aiff", "isomp4", "opt-simd", "id3v2"] }
 tempfile = "3"
 uuid = { version = "1", features = ["v4"] }
 

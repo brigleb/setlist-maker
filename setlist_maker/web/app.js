@@ -19,6 +19,7 @@ import { ask } from "./dialog.js";
 import { during } from "./activity.js";
 import { load, save } from "./main.js";
 import { artDialog, uploadCover, uploadTrackArt } from "./artwork.js";
+import { exporting } from "./export.js";
 
 const tauri = window.__TAURI__;
 const dropScreen = document.getElementById("drop-screen");
@@ -194,14 +195,14 @@ genBtn.onclick = async () => {
 
 // ---- what arrives through the app's window ----
 
-// The drop zone under a window position: the open artwork panel, the
-// episode cover, or the drop screen.
+// The drop zone under a window position: the open artwork panel or Export
+// sheet, the episode cover, or the drop screen.
 function zoneAt(position) {
   if (!position) return null;
   const node = document.elementFromPoint(position.x, position.y);
   if (!node) return null;
   if (artDialog.open && artDialog.contains(node)) return artDialog;
-  return node.closest("#episode, #drop-screen");
+  return node.closest("#episode, #export-dialog, #drop-screen");
 }
 
 let lit = null;
@@ -221,7 +222,7 @@ function dropped(paths, position) {
     const file = { path, name: path.split("/").pop(), type: "image/*", size: 0 };
     if (S.liveMode) return;
     if (zone === artDialog) { uploadTrackArt(file); return; }
-    if (zone && zone.id === "episode") { uploadCover(file); return; }
+    if (zone && (zone.id === "episode" || zone.id === "export-dialog")) { uploadCover(file); return; }
     if (S.tracks.length) {
       toast("Drop an image on the episode cover (Set tab) or the artwork panel", { kind: "error" });
       return;
@@ -243,6 +244,17 @@ if (tauri && tauri.event) {
   on("tauri://drag-drop", p => dropped(p.paths, p.position));
   on("hindsight://open", () => takePending());
   on("hindsight://close", async () => {
+    if (exporting) {
+      const v = await ask({
+        title: "Stop exporting?",
+        body: "The MP3 isn't finished. Closing Hindsight now throws away what's been made so far.",
+        buttons: [
+          { label: "Stop and close", value: "stop", danger: true },
+          { label: "Keep exporting", value: null, primary: true },
+        ],
+      });
+      if (!v) return;
+    }
     const leave = await leaveSet("Close Hindsight?", "Save your changes before closing?");
     if (!leave) return;
     if (leave.run) toast(leave.run === "finish" ? "Finishing the run, then closing…" : "Stopping, then closing…");

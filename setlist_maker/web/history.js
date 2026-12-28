@@ -1,7 +1,7 @@
 // Dirty state and undo/redo.
 
 import { S } from "./state.js";
-import { autosizeSummary, epArtist, epTitle, summaryEl, toast } from "./dom.js";
+import { autosizeSummary, epArtist, epDate, epTitle, summaryEl, toast } from "./dom.js";
 import { closeArtwork } from "./artwork.js";
 import { render } from "./main.js";
 
@@ -52,7 +52,7 @@ setInterval(() => { if (!S.dirty && S.savedAt) syncSaveState(); }, 30000);
 export let steps = [], stepAt = 0, savedAt = 0, recordQueued = false, savedText = "";
 // The description and the episode title/artist are text fields with their
 // own native undo, so they stay out of the steps and are compared instead.
-export const textState = () => JSON.stringify([summaryEl.value, epTitle.value, epArtist.value]);
+export const textState = () => JSON.stringify([summaryEl.value, epTitle.value, epArtist.value, epDate.value]);
 
 export function snapshot() {
   return { order: S.tracks.slice(), fields: S.tracks.map(t => Object.assign({}, t)), cover: S.coverChoice };

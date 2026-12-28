@@ -14,8 +14,8 @@ use super::track::Tracklist;
 
 /// The audio a set can be made from, in the order a sibling is looked for. Python searched a
 /// `set`, whose order changes from run to run; MP3 is what Ray's sets are.
-pub const AUDIO_EXTENSIONS: [&str; 8] = [
-    ".mp3", ".wav", ".flac", ".m4a", ".ogg", ".aac", ".wma", ".aiff",
+pub const AUDIO_EXTENSIONS: [&str; 9] = [
+    ".mp3", ".wav", ".flac", ".m4a", ".ogg", ".aac", ".wma", ".aiff", ".aif",
 ];
 
 /// The sidecar beside a tracklist: `x_tracklist.md` → `x_tracklist.json`.

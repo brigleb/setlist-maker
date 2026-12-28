@@ -6,6 +6,7 @@ export const pplayEl = document.getElementById("pplay");
 export const summaryEl = document.getElementById("summary");
 export const epTitle = document.getElementById("ep-title");
 export const epArtist = document.getElementById("ep-artist");
+export const epDate = document.getElementById("ep-date");  // the app only
 // Grows to fit, from a three-line floor. Skipped while its tab is hidden: a
 // hidden textarea measures 0, which would collapse it to nothing.
 export function autosizeSummary() {
