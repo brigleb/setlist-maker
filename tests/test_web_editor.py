@@ -148,6 +148,8 @@ def test_page_wiring():
     # and handles Escape. The keyboard map stands down while one is open, and
     # the page asks its questions in-app, never with the browser's dialogs.
     assert html.count("<dialog id=") == 6 and "showModal()" in src
+    # WebKit sends a File body to the app's hindsight:// scheme as nothing at all.
+    assert "body: await file.arrayBuffer()" in src and "body: file " not in src
     assert "if (dialogOpen()) return;" in src
     for native in ("confirm(", "alert(", "prompt("):
         assert native not in src, native

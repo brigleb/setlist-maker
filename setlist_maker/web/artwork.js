@@ -474,7 +474,9 @@ export async function uploadImage(file) {
   // itself (app.js): the native drop gives the page no File.
   const send = file.path
     ? () => fetch("/api/upload/path", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: file.path }) })
-    : () => fetch("/api/upload", { method: "POST", headers: { "Content-Type": file.type }, body: file });
+    // The bytes, not the File: WebKit sends a File or Blob body to the app's own
+    // hindsight:// scheme as nothing at all.
+    : async () => fetch("/api/upload", { method: "POST", headers: { "Content-Type": file.type }, body: await file.arrayBuffer() });
   const r = await during("upload", "Uploading " + (file.name || "the image") + "…", send);
   const res = await r.json().catch(() => ({}));
   if (!r.ok || !res.ok) throw new Error(res.error ? "Upload failed: " + res.error : "Upload failed (" + r.status + ")");
