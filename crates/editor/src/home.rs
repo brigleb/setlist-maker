@@ -1,0 +1,108 @@
+//! The home screen: every set in the user's folders, and what's being identified now.
+
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use serde_json::{Map, Value, json};
+
+use hindsight_core::model::library::{self, SetEntry};
+use hindsight_core::model::versions::millis;
+
+use crate::session::Phase;
+use crate::{Editor, Reply, Request};
+
+/// What the system's open panel is asked for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Choose {
+    Folder,
+    Recording,
+}
+
+fn path_in(body: &Map<String, Value>) -> Result<PathBuf, Reply> {
+    body.get("path")
+        .and_then(Value::as_str)
+        .map(PathBuf::from)
+        .ok_or_else(|| Reply::error(400, "path must be a file's path"))
+}
+
+impl Editor {
+    pub(crate) fn home(&self) -> Reply {
+        let dir = &self.config.config_dir;
+        let sets: Vec<SetEntry> = self.library.scan(dir, millis(SystemTime::now()));
+        let folders: Vec<Value> = library::folders(dir)
+            .iter()
+            .map(|f| {
+                json!({
+                    "path": f,
+                    "name": f.file_name().unwrap_or(f.as_os_str()).to_string_lossy(),
+                    "missing": !f.is_dir(),
+                })
+            })
+            .collect();
+        let live = match &self.state().phase {
+            Phase::Live(live) => {
+                let snap = live.snapshot();
+                let (done, left) = (snap.probes.len() as f64, snap.remaining as f64);
+                let known = !snap.probes.is_empty();
+                Some(json!({
+                    "tracklist": live.paths.tracklist,
+                    "audio": live.audio,
+                    "name": live.audio.file_stem().unwrap_or_default().to_string_lossy(),
+                    "tracks": snap.tracklist.tracks.len(),
+                    "done": known.then(|| done / (done + left).max(1.0)),
+                    "seconds_left": known.then_some(left * self.config.delay.as_secs_f64()),
+                    "paused": live.paused(),
+                }))
+            }
+            _ => None,
+        };
+        Reply::ok(json!({"ok": true, "folders": folders, "sets": sets, "live": live}))
+    }
+
+    pub(crate) fn home_art(&self, req: &Request) -> Reply {
+        let thumb = req
+            .param("path")
+            .and_then(|p| self.library.thumb(Path::new(&p)));
+        match thumb {
+            // The page's URL changes when the picture might have.
+            Some(data) => Reply::bytes(200, "image/jpeg", data)
+                .with("Cache-Control", "max-age=31536000, immutable".to_string()),
+            None => Reply::status(404, "no picture"),
+        }
+    }
+
+    /// Lists a folder: the one given (dropped on the window), else one the user picks.
+    pub(crate) fn add_folder(&self, body: &Map<String, Value>) -> Result<Value, Reply> {
+        let folder = match body.contains_key("path") {
+            true => path_in(body)?,
+            false => match (self.config.choose)(Choose::Folder) {
+                Some(folder) => folder,
+                None => return Ok(json!({"ok": true, "added": false})),
+            },
+        };
+        if !folder.is_dir() {
+            return Ok(json!({"ok": false, "error": "that isn't a folder"}));
+        }
+        library::set_folder(&self.config.config_dir, &folder, true)
+            .map_err(|e| Reply::error(500, format!("can't remember that folder: {e}")))?;
+        Ok(json!({"ok": true, "added": true}))
+    }
+
+    pub(crate) fn remove_folder(&self, body: &Map<String, Value>) -> Result<Value, Reply> {
+        library::set_folder(&self.config.config_dir, &path_in(body)?, false)
+            .map_err(|e| Reply::error(500, format!("can't forget that folder: {e}")))?;
+        Ok(json!({"ok": true}))
+    }
+
+    pub(crate) fn hide_set(&self, body: &Map<String, Value>) -> Result<Value, Reply> {
+        let hidden = body.get("hidden").and_then(Value::as_bool).unwrap_or(true);
+        library::set_hidden(&self.config.config_dir, &path_in(body)?, hidden)
+            .map_err(|e| Reply::error(500, format!("can't remember that: {e}")))?;
+        Ok(json!({"ok": true}))
+    }
+
+    /// The recording or tracklist the user picks, for the page to open as it would a drop.
+    pub(crate) fn choose_recording(&self) -> Value {
+        json!({"ok": true, "path": (self.config.choose)(Choose::Recording)})
+    }
+}

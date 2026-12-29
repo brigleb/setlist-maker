@@ -22,7 +22,9 @@ use std::time::{Duration, Instant};
 use tauri::http::{Response, StatusCode};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
-use hindsight_editor::{Config, Editor, Reply, Request, find_claude};
+use tauri_plugin_dialog::DialogExt;
+
+use hindsight_editor::{Choose, Config, Editor, Reply, Request, find_claude};
 
 /// The most audio one reply carries: the webview gets each reply as one buffer, and asks
 /// for 64–145KB at a time anyway (spike 3).
@@ -30,6 +32,11 @@ const AUDIO_CAP: u64 = 4 << 20;
 
 /// A second close this soon after the first isn't waiting for the page.
 const FORCE_CLOSE: Duration = Duration::from_secs(2);
+
+/// What the open panel offers: a recording, or a tracklist.
+const OPENS: [&str; 10] = [
+    "mp3", "wav", "flac", "m4a", "ogg", "aac", "wma", "aiff", "aif", "md",
+];
 
 struct Warnings;
 
@@ -113,12 +120,31 @@ fn main() {
             let _ = w.destroy();
         }
     });
+    let h = handle.clone();
+    config.choose = Box::new(move |what| {
+        // Asked from a request's own thread, never the main one, which shows the panel.
+        let app = h.get()?;
+        let mut panel = app.dialog().file();
+        if let Some(w) = app.get_webview_window("main") {
+            panel = panel.set_parent(&w);
+        }
+        let chosen = match what {
+            Choose::Folder => panel
+                .set_title("Choose the folder you keep sets in")
+                .blocking_pick_folder(),
+            Choose::Recording => panel
+                .add_filter("Recordings and tracklists", &OPENS)
+                .blocking_pick_file(),
+        };
+        chosen?.into_path().ok()
+    });
     let editor = Editor::new(config);
 
     let for_scheme = editor.clone();
     let asked_at: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
     let asked = asked_at.clone();
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol("hindsight", move |_ctx, req, responder| {
             let editor = for_scheme.clone();
             // A thread per request: a sample can wait out Shazam's pacing, an embed takes

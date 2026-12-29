@@ -101,7 +101,7 @@ pub fn default_title(tracklist_path: &Path) -> String {
 }
 
 /// A JSON object from a file: missing, unreadable, unparseable or not an object is empty.
-fn read_object(path: &Path) -> Map<String, Value> {
+pub(super) fn read_object(path: &Path) -> Map<String, Value> {
     let raw = match fs::read(path) {
         Ok(raw) => raw,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Map::new(),
@@ -120,7 +120,7 @@ fn read_object(path: &Path) -> Map<String, Value> {
     }
 }
 
-fn write_object(path: &Path, object: &Map<String, Value>) -> io::Result<()> {
+pub(super) fn write_object(path: &Path, object: &Map<String, Value>) -> io::Result<()> {
     let text = serde_json::to_string_pretty(object).expect("a JSON object always serializes");
     atomic_write(path, format!("{text}\n").as_bytes())
 }

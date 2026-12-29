@@ -13,6 +13,7 @@ export const TL = window.Timeline;
 export const S = {
   tracks: [],
   dirty: false,
+  atHome: false,      // the home screen is showing (home.js), over a live run or nothing
   edits: 0,           // counts every change, so a save knows if another came while it ran
   saveError: null,    // why the app's last autosave failed, until one lands
   fileName: "",       // the set's audio file, for the toolbar and the tab title

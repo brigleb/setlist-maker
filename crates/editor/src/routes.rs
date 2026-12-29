@@ -142,6 +142,8 @@ impl Editor {
             "/api/export" => self.export_info(req),
             "/api/export/job" => self.export_job(),
             "/api/versions" => self.versions(req),
+            "/api/home" => self.home(),
+            "/api/home/art" => self.home_art(req),
             "/api/pending" => Reply::ok(json!({"path": self.state().pending.take()})),
             _ => Reply::status(404, "not found"),
         }
@@ -154,12 +156,16 @@ impl Editor {
             "/api/sample" => return self.sample(&req.body),
             "/api/upload" => return self.upload(req),
             "/api/chapters" => return self.embed(),
-            // Back to the drop screen; a live run ends as the page says (it asked).
+            // Back to the home screen; a live run ends as the page says (it asked).
             "/api/done" => body().map(|b| {
                 self.close_set(EndRun::parse(b.get("run")).unwrap_or(EndRun::Stop));
                 json!({"ok": true})
             }),
             "/api/export" => body().and_then(|b| self.export(&b)),
+            "/api/home/folder" => body().and_then(|b| self.add_folder(&b)),
+            "/api/home/folder/remove" => body().and_then(|b| self.remove_folder(&b)),
+            "/api/home/hide" => body().and_then(|b| self.hide_set(&b)),
+            "/api/home/choose" => Ok(self.choose_recording()),
             "/api/versions/restore" => body().and_then(|b| self.restore(&b)),
             "/api/export/cancel" => Ok(self.stop_export()),
             "/api/export/reveal" => self.reveal_export(),

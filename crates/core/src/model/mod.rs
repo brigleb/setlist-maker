@@ -6,6 +6,7 @@ pub mod corrections;
 pub mod edit;
 pub mod episode;
 pub mod fileio;
+pub mod library;
 pub mod markdown;
 pub mod progress;
 pub mod store;

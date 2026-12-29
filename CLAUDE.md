@@ -753,11 +753,11 @@ CLI application with the following modules:
   shared by every pane), `artwork` (thumbs, picker, uploads, episode cover, Embed), `dialog`
   (the dialogs' shared behaviour and `ask()`), `selection` (which tracks are selected), `commands`
   (every action, for the menus and ⌘K), `menu` (the context menu), `palette` (⌘K), `activity` (what is running, in the
-  toolbar), `keys` (the keyboard map), `app` (the Rust app's drop screen, window and Dock drops, run
+  toolbar), `keys` (the keyboard map), `app` (the Rust app's window and Dock drops, run
   controls and Generate; inert under this server, which never answers `open` in `/api/tracklist`),
   `export` (the Rust app's Export sheet: `crates/editor/src/export.rs`, encoding with the FLAME
   sources vendored in `crates/flame`), `versions` (the Rust app's earlier versions:
-  `crates/editor/src/versions.rs`)
+  `crates/editor/src/versions.rs`), `home` (the Rust app's home screen, below)
   and `main` (load, render, save, Done, the live poll). `main` is the entry and
   imports the rest.
 - **State that more than one module reassigns lives on `S` in `state.js`**, because an imported
@@ -778,6 +778,13 @@ CLI application with the following modules:
   a track ends with is learned as a correction. A `GET /api/tracklist` is what moves that base on.
   Python's editor keeps Save, and `doSave()` is only its path. Before anything that needs the
   set on disk, `await settle()`.
+- **The Rust app's home screen** (`home.js`, `crates/editor/src/home.rs`,
+  `crates/core/src/model/library.rs`) covers the page when nothing is open, or over a live run,
+  which carries on (`S.atHome`). There's no database: a scan reads the user's folders
+  (`set_folders` in `config.json`) every 10s and works out each set's `Stage` from its files.
+  **Never read a file `in_cloud()` says isn't downloaded**: one byte makes iCloud fetch all of it.
+  Names, dates and sizes are safe. `openPath()` on a set with no tracklist starts a run, so a
+  click on one asks first.
 - **Rendering is Preact** (#53): vendored Preact 10 and htm (tagged templates, so no JSX and no
   build). See `web/LICENSES.md` for versions and hashes; an import map in the page resolves the
   bare `"preact"` the hooks file imports, and the page's own modules go through `ui.js` only.

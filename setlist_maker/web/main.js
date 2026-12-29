@@ -10,7 +10,8 @@ import { focusSelected, renderList } from "./list.js";
 import { syncPlayerBar } from "./player.js";
 import { drag, loadPeaks, loadProbes, renderTimeline, resetForNewSet } from "./grid.js";
 import { closeArtwork, renderCover } from "./artwork.js";
-import { done as appDone, hideDropScreen, showDropScreen, syncRunControls } from "./app.js";
+import { done as appDone, syncRunControls } from "./app.js";
+import { leaveHome, refresh as refreshHome, showHome } from "./home.js";
 import "./util.js";
 import "./edits.js";
 import "./export.js";
@@ -35,13 +36,18 @@ export async function load() {
     S.probes = [];
     S.selected = new Set();
     resetHistory();
-    render();  // the panes under the drop screen, emptied
+    render();  // the panes under the home screen, emptied
     syncSaveState();
-    showDropScreen(data.notice);
+    document.title = "Hindsight";
+    audio.removeAttribute("src");
+    showHome(data.notice);
     syncRunControls();
     return false;
   }
-  hideDropScreen();
+  // A run that ends while its home screen is up leaves that showing: this set
+  // was not asked for.
+  const finished = S.atHome && S.liveMode && !data.live && data.set === S.setKey;
+  if (finished) refreshHome(); else leaveHome();
   S.dirty = false;
   S.saveError = null;
   document.body.classList.toggle("app", S.app);
@@ -252,7 +258,7 @@ function savePayload() {
 // Done (#61): unsaved work gets the three answers a desktop app gives, as an
 // in-app dialog rather than the browser's, and the page then shows its end state.
 document.getElementById("done").onclick = async () => {
-  if (S.app) return appDone();  // the app goes back to its drop screen
+  if (S.app) return appDone();  // the app goes back to its home screen
   if (S.dirty) {
     const v = await ask({
       title: "Save your changes before closing?",

@@ -1,6 +1,6 @@
 [package]
 name = "hindsight-flame"
-version = "0.1.4"
+version = "0.1.5"
 description = "FLAME, Marco Arment's tuning of the LAME MP3 encoder, built in, behind a small safe interface"
 edition.workspace = true
 rust-version.workspace = true

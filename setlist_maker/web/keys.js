@@ -16,6 +16,7 @@ import { nextTrack, playSelected, prevTrack, shuttle, skip, toggleFollow } from 
 import { mergeSelection, moveStart, splitAt, startOf } from "./edits.js";
 import { identifyAt } from "./inspector.js";
 import { dialogOpen, sheet } from "./dialog.js";
+import { chooseRecording, homeKey } from "./home.js";
 import { renderTimeline, selectTrack, zoomAll, zoomBy, zoomToTrack } from "./grid.js";
 import { focusSelected, renderList, startEdit } from "./list.js";
 import { save } from "./main.js";
@@ -194,6 +195,16 @@ document.addEventListener("keydown", (e) => {
   // handle their own keys (so ⌘K does nothing over the picker), and the
   // focus trap means a key pressed there still bubbles up to here.
   if (dialogOpen()) return;
+  // ⌘O opens a recording from either screen; the home screen has its own keys.
+  if (S.app && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "o") {
+    e.preventDefault();
+    chooseRecording();
+    return;
+  }
+  if (S.atHome) {
+    if (homeKey(e)) e.preventDefault();
+    return;
+  }
   // Never steal keys from an editor: artist/title/time fields and the summary
   // textarea all need Space and the arrows to behave normally. #seek is an
   // INPUT too, but deliberately excluded -- e.preventDefault() below already

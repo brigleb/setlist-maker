@@ -6,6 +6,7 @@ pub mod api;
 mod assets;
 mod claude;
 mod export;
+mod home;
 mod http;
 mod range;
 mod routes;
@@ -21,9 +22,11 @@ use std::time::Duration;
 use hindsight_core::artwork::{ArtworkCache, Fetch, Web, cache};
 use hindsight_core::audio::peaks;
 use hindsight_core::model::fileio::config_dir;
+use hindsight_core::model::library::Library;
 use hindsight_core::run::BACKOFF;
 
 pub use claude::find_claude;
+pub use home::Choose;
 pub use http::{Body, Reply, Request};
 pub use session::{EndRun, ListenFor, OpenListener, Opening, classify, shazam_listener};
 
@@ -48,6 +51,8 @@ pub struct Config {
     pub find_claude: Box<dyn Fn() -> Option<PathBuf> + Send + Sync>,
     /// Closes the window (the app); `serve` has none.
     pub on_close: Box<dyn Fn() + Send + Sync>,
+    /// Asks the user for a file or folder, with the system's own panel; `serve` has none.
+    pub choose: Box<dyn Fn(Choose) -> Option<PathBuf> + Send + Sync>,
     /// Shows a file in Finder.
     pub reveal: Box<dyn Fn(&Path) + Send + Sync>,
 }
@@ -67,6 +72,7 @@ impl Config {
             audio_cap: None,
             find_claude: Box::new(|| None),
             on_close: Box::new(|| {}),
+            choose: Box::new(|_| None),
             reveal: Box::new(|path| {
                 let shown = std::process::Command::new("open")
                     .arg("-R")
@@ -87,7 +93,7 @@ pub(crate) struct State {
     /// older revision is refused, its indices now name other tracks (#64).
     pub revision: u64,
     pub live_runs: u64,
-    /// Why the last open or run failed, for the drop screen.
+    /// Why the last open or run failed, for the home screen.
     pub notice: Option<String>,
     /// A path the Dock icon or Finder handed the app, waiting for the page to ask for it
     /// (a cold launch's arrives before the page has loaded).
@@ -101,6 +107,7 @@ pub struct Editor {
     /// Held by saves and embeds, which both write the set's files from its tracklist.
     pub(crate) writing: Mutex<()>,
     pub(crate) exports: export::Exports,
+    pub(crate) library: Library,
     claude: OnceLock<Option<PathBuf>>,
     /// When this window last asked Shazam (a run or a click), so a new sampler waits its turn.
     last_shazam: Mutex<Option<std::time::Instant>>,
@@ -119,6 +126,7 @@ impl Editor {
             }),
             writing: Mutex::new(()),
             exports: export::Exports::default(),
+            library: Library::default(),
             claude: OnceLock::new(),
             last_shazam: Mutex::new(None),
         });

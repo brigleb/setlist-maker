@@ -30,6 +30,7 @@ import { mergeBlocked, mergeInto, mergeSelection, mergeWords, moveStart, restore
 import { identifyAt, sampleAt } from "./inspector.js";
 import { openExport } from "./export.js";
 import { openVersions } from "./versions.js";
+import { chooseRecording, goHome } from "./home.js";
 import { hasArtwork, setEpisodeCover, showArtwork } from "./artwork.js";
 import { selectTrack, timeAt, zoomAll, zoomBy, zoomToTrack } from "./grid.js";
 import { addBelow, focusSelected, startEdit } from "./list.js";
@@ -201,7 +202,9 @@ export const COMMANDS = [
     run: () => { showTab("set"); button("embed").click(); } },
   { id: "export", group: "Set", label: "Export the MP3…", keys: ["⌘E"], when: () => shown("export"), run: () => openExport() },
   { id: "shortcuts", group: "Set", label: "Show the keyboard shortcuts", keys: ["?"], when: () => true, run: () => openSheet() },
-  { id: "done", group: "Set", label: "Done: close the editor", when: () => true, run: () => button("done").click() },
+  { id: "done", group: "Set", label: "Done: close the editor", when: () => !S.app, run: () => button("done").click() },
+  { id: "home", group: "Set", label: "All sets", when: () => S.app, run: () => goHome() },
+  { id: "open", group: "Set", label: "Open a recording…", keys: ["⌘O"], when: () => S.app, run: () => chooseRecording() },
 ];
 
 const byId = id => COMMANDS.find(x => x.id === id);

@@ -35,7 +35,7 @@ export async function loadProbes() {
     if (wasLive && !data.live) {
       // The run finished and this server is now its editor. Everything on
       // the page was a live guess; start over from the saved tracklist. (In
-      // the app a stopped run leaves nothing open: the drop screen.)
+      // the app a stopped run leaves nothing open: the home screen.)
       setLive(false);
       if (await load()) toast("Identification finished — the tracklist is yours to edit");
       return;

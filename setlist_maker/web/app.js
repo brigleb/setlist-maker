@@ -2,8 +2,7 @@
 // page: S.app is only set by a /api/tracklist that says whether a set is
 // open, and window.__TAURI__ exists only in the app's window.
 //
-// - The drop screen while nothing is open, and the paths that open a set: a
-//   drop on the window (tauri://drag-drop, which the native drop handler
+// - The paths that open a set: the home screen (home.js), a drop on the window (tauri://drag-drop, which the native drop handler
 //   delivers instead of any HTML5 drop, spike 3) or on the Dock icon
 //   (hindsight://open, then /api/pending, held until the page asks).
 // - An image dropped over the episode cover or the artwork panel is an upload
@@ -20,10 +19,10 @@ import { during } from "./activity.js";
 import { load, settle } from "./main.js";
 import { artDialog, uploadCover, uploadTrackArt } from "./artwork.js";
 import { exporting } from "./export.js";
+import { leaveHome, refresh } from "./home.js";
 
 const tauri = window.__TAURI__;
-const dropScreen = document.getElementById("drop-screen");
-const dropNotice = document.getElementById("drop-notice");
+const home = document.getElementById("home");
 const finishBtn = document.getElementById("finish-now");
 const resumeBtn = document.getElementById("resume");
 const continueBtn = document.getElementById("continue");
@@ -31,24 +30,9 @@ const genBtn = document.getElementById("gen-summary");
 
 const IMAGE = /\.(jpe?g|png|gif|webp|heic)$/i;
 
-function post(path, body) {
+export function post(path, body) {
   return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) })
     .then(r => r.json().catch(() => ({ ok: false, error: "HTTP " + r.status })));
-}
-
-export function showDropScreen(notice) {
-  dropScreen.hidden = false;
-  dropNotice.hidden = !notice;
-  dropNotice.textContent = notice || "";
-  document.body.classList.add("empty", "app");
-  document.title = "Hindsight";
-  audio.pause();
-  audio.removeAttribute("src");
-}
-
-export function hideDropScreen() {
-  dropScreen.hidden = true;
-  document.body.classList.remove("empty");
 }
 
 // The toolbar's run controls follow what the editor says about the run.
@@ -128,10 +112,11 @@ export async function openPath(path) {
   const label = run === "finish" ? "Finishing the run…" : "Opening " + path.split("/").pop() + "…";
   const res = await during("open", label, () => post("/api/open", { path, run }));
   if (!res.ok) toast(res.error || "Can't open that", { kind: "error" });
+  else leaveHome();
   await load();
 }
 
-// Done in the app: back to the drop screen, a live run finished or stopped
+// Done in the app: back to the home screen, a live run finished or stopped
 // first as the user says.
 export async function done() {
   const leave = await leaveSet("Stop identifying?");
@@ -194,21 +179,21 @@ genBtn.onclick = async () => {
 // ---- what arrives through the app's window ----
 
 // The drop zone under a window position: the open artwork panel or Export
-// sheet, the episode cover, or the drop screen.
+// sheet, the episode cover, or the home screen.
 function zoneAt(position) {
   if (!position) return null;
   const node = document.elementFromPoint(position.x, position.y);
   if (!node) return null;
   if (artDialog.open && artDialog.contains(node)) return artDialog;
-  return node.closest("#episode, #export-dialog, #drop-screen");
+  return node.closest("#episode, #export-dialog, #home");
 }
 
 let lit = null;
 function light(zone) {
   if (lit === zone) return;
-  if (lit) lit.classList.remove(lit === dropScreen ? "over" : "drop");
+  if (lit) lit.classList.remove(lit === home ? "over" : "drop");
   lit = zone;
-  if (lit) lit.classList.add(lit === dropScreen ? "over" : "drop");
+  if (lit) lit.classList.add(lit === home ? "over" : "drop");
 }
 
 function dropped(paths, position) {
@@ -225,6 +210,15 @@ function dropped(paths, position) {
       toast("Drop an image on the episode cover (Set tab) or the artwork panel", { kind: "error" });
       return;
     }
+  }
+  // A folder has no extension, as a rule: ask, and open it as a set if it isn't one.
+  if (!/\.[a-z0-9]{2,4}$/i.test(path)) {
+    post("/api/home/folder", { path }).then(j => {
+      if (!j.ok) { openPath(path); return; }
+      toast("Showing the sets in " + path.split("/").pop());
+      if (S.atHome) refresh();
+    });
+    return;
   }
   openPath(path);
 }

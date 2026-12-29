@@ -168,6 +168,13 @@ pub fn undecoded_seconds(path: &Path) -> Result<f64, AudioError> {
     Ok(frames as f64 / dec.rate() as f64)
 }
 
+/// The length a recording's header states, read without its packets; `None` when it states none
+/// or won't open.
+pub fn stated_seconds(path: &Path) -> Option<f64> {
+    let dec = Decoder::open(path).ok()?;
+    Some(dec.stated_frames()? as f64 / dec.rate() as f64)
+}
+
 /// Fails when the decode fell well short of the length the container states. Nothing stated,
 /// nothing to compare: the guard is skipped, as Python's was when ffprobe had no answer.
 pub fn verify_decode_complete(decoded_s: f64, stated_s: Option<f64>) -> Result<(), AudioError> {

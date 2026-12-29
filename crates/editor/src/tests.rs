@@ -145,6 +145,7 @@ fn fixture_with(audio_cap: Option<u64>) -> Fixture {
         version_gap: Duration::ZERO,
         audio_cap,
         find_claude: Box::new(|| None),
+        choose: Box::new(|_| None),
         on_close: Box::new(move || *c.lock().unwrap() = true),
         reveal: Box::new(|_| {}),
     };
@@ -700,10 +701,10 @@ fn finish_now_writes_what_was_heard_and_stop_leaves_only_the_progress() {
     f.open(&audio);
     f.gate.allow(2);
     f.wait_until("two probes", |f| f.gate.calls().len() == 2);
-    // Stop: back to the drop screen, the tracklist unwritten, the probes kept.
+    // Stop: back to the home screen, the tracklist unwritten, the probes kept.
     assert_eq!(f.post("/api/stop", json!({})).status, 200);
     f.gate.allow(1); // the call in flight
-    f.wait_until("the drop screen", |f| f.tracklist()["open"] == false);
+    f.wait_until("the home screen", |f| f.tracklist()["open"] == false);
     assert!(!f.path("set_tracklist.md").exists());
     let kept = load_progress(&f.path("set_progress.json"))
         .unwrap()
@@ -838,7 +839,7 @@ fn done_mid_run_can_finish_it_first() {
     f.wait_until("a probe", |f| f.gate.calls().len() == 1);
     let r = f.pump(f.post_in_background("/api/done", json!({"run": "finish"})));
     assert_eq!(r.status, 200);
-    assert_eq!(f.tracklist()["open"], false, "back to the drop screen");
+    assert_eq!(f.tracklist()["open"], false, "back to the home screen");
     assert!(
         f.path("set_tracklist.md").exists(),
         "Finish wrote the tracklist first"
@@ -1163,4 +1164,55 @@ fn an_earlier_version_can_be_looked_at_and_gone_back_to() {
     assert_eq!(f.tracklist()["tracks"][0]["title"], was[0].as_str());
     let gone = f.post("/api/versions/restore", json!({"at": 1}));
     assert_eq!(gone.status, 404);
+}
+
+#[test]
+fn home_lists_the_folders_sets_and_the_run_in_the_window() {
+    let f = fixture();
+    assert_eq!(f.get("/api/home").body_json()["sets"], json!([]));
+    let md = f.sample_set();
+    let folder = md.parent().unwrap();
+    let added = f.post("/api/home/folder", json!({"path": folder}));
+    assert_eq!(added.body_json()["added"], true);
+    assert_eq!(
+        f.post("/api/home/folder", json!({"path": md})).body_json()["ok"],
+        false
+    );
+    // With no path the user is asked, and may change their mind.
+    assert_eq!(
+        f.post("/api/home/folder", json!({})).body_json()["added"],
+        false
+    );
+
+    let home = f.get("/api/home").body_json();
+    assert_eq!(home["live"], Value::Null);
+    let set = &home["sets"][0];
+    assert_eq!(set["path"], json!(md));
+    assert_eq!(set["stage"], "review");
+
+    f.post("/api/home/hide", json!({"path": md}));
+    assert_eq!(f.get("/api/home").body_json()["sets"][0]["hidden"], true);
+    f.post("/api/home/folder/remove", json!({"path": folder}));
+    assert_eq!(f.get("/api/home").body_json()["folders"], json!([]));
+    assert_eq!(f.get("/api/home/art?path=/etc/hosts").status, 404);
+}
+
+#[test]
+fn home_says_how_the_run_is_getting_on() {
+    let f = fixture();
+    let audio = f.set(None);
+    f.open(&audio);
+    f.gate.allow(2);
+    f.wait_until("two probes", |f| {
+        f.get("/api/home").body_json()["live"]["done"]
+            .as_f64()
+            .is_some_and(|d| d > 0.0)
+    });
+    let live = f.get("/api/home").body_json()["live"].clone();
+    assert_eq!(live["audio"], json!(audio));
+    assert!(live["done"].as_f64().unwrap() < 1.0);
+    f.gate.allow(10_000);
+    f.wait_until("the end", |f| {
+        f.get("/api/home").body_json()["live"].is_null()
+    });
 }

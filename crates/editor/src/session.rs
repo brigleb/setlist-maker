@@ -1,4 +1,4 @@
-//! What one window has open: nothing (the drop screen), a run still identifying, or a set
+//! What one window has open: nothing (the home screen), a run still identifying, or a set
 //! being edited, and the moves between them. Python's `EditorContext`, `LiveRun` and
 //! `WatchSession`, folded into one state behind one lock.
 
@@ -127,6 +127,8 @@ pub fn is_mp3_file(path: &Path) -> bool {
 pub struct Snapshot {
     pub tracklist: Tracklist,
     pub next: Option<NextProbe>,
+    /// About how many more times the run will listen.
+    pub remaining: u64,
     pub probes: Vec<Probe>,
     pub duration: Option<f64>,
 }
@@ -194,6 +196,7 @@ impl Live {
                     ..Tracklist::default()
                 },
                 next: None,
+                remaining: 0,
                 probes: Vec::new(),
                 duration,
             });
@@ -219,6 +222,7 @@ fn replay(progress: &Path, source_file: &str, duration_hint: Option<f64>) -> Opt
         return Some(Snapshot {
             tracklist: empty,
             next: None,
+            remaining: 0,
             probes: saved.probes,
             duration,
         });
@@ -240,6 +244,7 @@ fn replay(progress: &Path, source_file: &str, duration_hint: Option<f64>) -> Opt
             ..tracklist
         },
         next,
+        remaining: engine.estimated_probes_remaining(),
         probes: saved.probes,
         duration,
     })
@@ -383,7 +388,7 @@ impl Editor {
         Ok(())
     }
 
-    /// Back to the drop screen.
+    /// Back to the home screen.
     pub fn close_set(&self, end: EndRun) {
         self.end_live(end);
         let mut state = self.state();
