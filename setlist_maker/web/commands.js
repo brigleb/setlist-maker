@@ -29,6 +29,7 @@ import { mergeBlocked, mergeInto, mergeSelection, mergeWords, moveStart, restore
   tidyTitles, tidyable } from "./edits.js";
 import { identifyAt, sampleAt } from "./inspector.js";
 import { openExport } from "./export.js";
+import { openVersions } from "./versions.js";
 import { hasArtwork, setEpisodeCover, showArtwork } from "./artwork.js";
 import { selectTrack, timeAt, zoomAll, zoomBy, zoomToTrack } from "./grid.js";
 import { addBelow, focusSelected, startEdit } from "./list.js";
@@ -186,7 +187,8 @@ export const COMMANDS = [
 
   // ---- the set ----
   { id: "save", group: "Set", label: "Save", keys: ["⌘S"],
-    when: () => (S.liveMode ? LIVE : S.dirty || "Nothing to save"), run: () => save() },
+    when: () => !S.app && (S.liveMode ? LIVE : S.dirty || "Nothing to save"), run: () => save() },
+  { id: "versions", group: "Set", label: "Go back to an earlier version…", when: () => S.app && (S.liveMode ? LIVE : S.tracks.length > 0), run: () => openVersions() },
   { id: "undo", group: "Set", label: "Undo", keys: ["⌘Z"], when: () => !button("undo").disabled || "Nothing to undo", run: () => undo() },
   { id: "redo", group: "Set", label: "Redo", keys: ["⇧⌘Z"], when: () => !button("redo").disabled || "Nothing to redo", run: () => redo() },
   { id: "set-tab", group: "Set", label: "Edit the set's description and episode", when: () => true, run: () => showTab("set") },

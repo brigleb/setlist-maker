@@ -168,7 +168,7 @@ function Inspector({ t, i, multi }) {
         <div class="in-when">${"track " + (i + 1) + " of " + S.tracks.length}</div>
         <div class="in-badges">
           ${t.rejected && html`<span class="badge warn">${owner[i] === -1 ? "rejected" : "merged into " + dir}</span>`}
-          ${t._new && html`<span class="badge">new — unsaved</span>`}
+          ${t._new && !S.app && html`<span class="badge">new — unsaved</span>`}
           ${t.episode_cover && html`<span class="badge star"><${Icon} name="star" cls="fill" />episode cover</span>`}
           <span class="badge">${joined.length + " sample" + (joined.length === 1 ? "" : "s")}</span>
         </div>

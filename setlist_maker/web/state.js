@@ -13,6 +13,8 @@ export const TL = window.Timeline;
 export const S = {
   tracks: [],
   dirty: false,
+  edits: 0,           // counts every change, so a save knows if another came while it ran
+  saveError: null,    // why the app's last autosave failed, until one lands
   fileName: "",       // the set's audio file, for the toolbar and the tab title
   savedAt: null,      // when this page last saved (Date.now()), for "Saved 2 min ago"
   // The playing, selected and inline-edited tracks, all held as object

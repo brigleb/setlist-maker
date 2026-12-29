@@ -8,16 +8,16 @@
 //   (hindsight://open, then /api/pending, held until the page asks).
 // - An image dropped over the episode cover or the artwork panel is an upload
 //   from its path; anything else opens a set.
-// - Leaving a set (another drop, Done, closing the window, quitting) asks
-//   first: Save & close / Discard / Cancel while editing, Finish now / Keep
-//   running / Stop while a run is identifying.
+// - Leaving a set (another drop, Done, closing the window, quitting) saves the
+//   last of the edits, or asks while a run is identifying: Finish now / Keep
+//   running / Stop.
 // - Finish now, Resume (Shazam throttling), Continue identifying, Generate.
 
 import { S } from "./state.js";
 import { audio, autosizeSummary, summaryEl, toast } from "./dom.js";
 import { ask } from "./dialog.js";
 import { during } from "./activity.js";
-import { load, save } from "./main.js";
+import { load, settle } from "./main.js";
 import { artDialog, uploadCover, uploadTrackArt } from "./artwork.js";
 import { exporting } from "./export.js";
 
@@ -40,7 +40,7 @@ export function showDropScreen(notice) {
   dropScreen.hidden = false;
   dropNotice.hidden = !notice;
   dropNotice.textContent = notice || "";
-  document.body.classList.add("empty");
+  document.body.classList.add("empty", "app");
   document.title = "Hindsight";
   audio.pause();
   audio.removeAttribute("src");
@@ -89,33 +89,32 @@ export async function endRunChoice(why) {
   return v || null;
 }
 
-// Unsaved edits: Save & close / Discard / Cancel. Resolves to whether to go on.
-async function leaveEdits(title) {
-  if (!S.dirty) return true;
+// Everything is saved as it's made, so leaving only waits for the last of it.
+// If that won't save, whether to lose it is asked. Resolves to whether to go on.
+async function leaveEdits() {
+  if (await settle()) return true;
   const v = await ask({
-    title,
-    body: "You have unsaved changes to this tracklist.",
+    title: "Your last changes couldn't be saved",
+    body: S.saveError + ". Leaving now loses them.",
     buttons: [
-      { label: "Discard", value: "discard", danger: true },
-      { label: "Cancel", value: null },
-      { label: "Save & close", value: "save", primary: true },
+      { label: "Leave anyway", value: "discard", danger: true },
+      { label: "Stay", value: null, primary: true },
     ],
   });
   if (!v) return false;
-  if (v === "save" && !(await save())) return false;  // save() has said why
   S.dirty = false;
   return true;
 }
 
 // Before leaving the open set, ask what the user wants: how a live run ends,
-// or what happens to unsaved edits. Resolves to null to stay, else
+// or what happens to edits that won't save. Resolves to null to stay, else
 // { run } with run "finish", "stop" or undefined (no run was live).
-async function leaveSet(runTitle, editTitle) {
+async function leaveSet(runTitle) {
   if (S.liveMode) {
     const run = await endRunChoice(runTitle);
     return run ? { run } : null;
   }
-  if (!(await leaveEdits(editTitle))) return null;
+  if (!(await leaveEdits())) return null;
   S.dirty = false;  // or beforeunload would ask again
   return { run: undefined };
 }
@@ -123,7 +122,7 @@ async function leaveSet(runTitle, editTitle) {
 // Opens a path dropped on the window or the Dock icon, asking first about
 // whatever is open.
 export async function openPath(path) {
-  const leave = await leaveSet("Open another set?", "Save your changes before opening another set?");
+  const leave = await leaveSet("Open another set?");
   if (!leave) return;
   const run = leave.run;
   const label = run === "finish" ? "Finishing the run…" : "Opening " + path.split("/").pop() + "…";
@@ -135,7 +134,7 @@ export async function openPath(path) {
 // Done in the app: back to the drop screen, a live run finished or stopped
 // first as the user says.
 export async function done() {
-  const leave = await leaveSet("Stop identifying?", "Save your changes before closing?");
+  const leave = await leaveSet("Stop identifying?");
   if (!leave) return;
   audio.pause();
   const label = leave.run === "finish" ? "Finishing the run…" : leave.run ? "Stopping the run…" : "Closing…";
@@ -157,18 +156,17 @@ resumeBtn.onclick = async () => {
 };
 
 continueBtn.onclick = async () => {
+  if (!(await leaveEdits())) return;
   if (S.run && S.run.edited) {
     const v = await ask({
       title: "Carry on identifying?",
-      body: "The tracklist was edited since this run stopped early. When the run finishes it writes a new tracklist over those edits.",
+      body: "The tracklist was edited since this run stopped early. When the run finishes it writes a new tracklist over those edits. They're kept under the set's earlier versions.",
       buttons: [
         { label: "Cancel", value: null },
         { label: "Carry on", value: "go", danger: true },
       ],
     });
     if (!v) return;
-  } else if (!(await leaveEdits("Save your changes before carrying on?"))) {
-    return;
   }
   S.dirty = false;
   const res = await post("/api/continue");
@@ -184,7 +182,7 @@ genBtn.onclick = async () => {
       summaryEl.value = res.summary;
       autosizeSummary();
       summaryEl.dispatchEvent(new Event("input", { bubbles: true }));  // dirty, as typing is
-      toast("Description written — Save to keep it");
+      toast("Description written");
     } else {
       toast("No description: " + (res.error || "the claude CLI failed"), { kind: "error" });
     }
@@ -255,7 +253,7 @@ if (tauri && tauri.event) {
       });
       if (!v) return;
     }
-    const leave = await leaveSet("Close Hindsight?", "Save your changes before closing?");
+    const leave = await leaveSet("Close Hindsight?");
     if (!leave) return;
     if (leave.run) toast(leave.run === "finish" ? "Finishing the run, then closing…" : "Stopping, then closing…");
     await post("/api/close", { run: leave.run });

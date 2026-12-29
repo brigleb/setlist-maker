@@ -11,6 +11,7 @@ pub mod progress;
 pub mod store;
 pub mod track;
 pub mod uploads;
+pub mod versions;
 
 pub use corrections::CorrectionsDb;
 pub use edit::{apply_track_edit, strip_reissue_tag};

@@ -8,7 +8,7 @@ import { markSaved, resetHistory, syncSaveState } from "./history.js";
 import { during } from "./activity.js";
 import { focusSelected, renderList } from "./list.js";
 import { syncPlayerBar } from "./player.js";
-import { loadPeaks, loadProbes, renderTimeline, resetForNewSet } from "./grid.js";
+import { drag, loadPeaks, loadProbes, renderTimeline, resetForNewSet } from "./grid.js";
 import { closeArtwork, renderCover } from "./artwork.js";
 import { done as appDone, hideDropScreen, showDropScreen, syncRunControls } from "./app.js";
 import "./util.js";
@@ -18,6 +18,7 @@ import "./inspector.js";
 import "./issues.js";
 import "./keys.js";
 import "./shell.js";
+import "./versions.js";
 
 export let revision = null;
 // Resolves to whether a set is open: the app's editor can have none (app.js).
@@ -41,6 +42,9 @@ export async function load() {
     return false;
   }
   hideDropScreen();
+  S.dirty = false;
+  S.saveError = null;
+  document.body.classList.toggle("app", S.app);
   // The app opens one set after another in the same page: a different one
   // needs its own audio and waveform (loadPeaks asks once per set).
   if (S.app && data.set !== S.setKey) {
@@ -51,6 +55,7 @@ export async function load() {
       S.playingTrack = null;
     }
     S.setKey = data.set;
+    S.savedAt = null;
   }
   S.run = data.run || null;
   S.fileName = data.source_file || "";
@@ -122,20 +127,111 @@ document.getElementById("save").onclick = () => save();
 // rather than sending the same rows again.
 export let saving = null;
 export function save() {
+  if (S.app) return saveApp();
   if (!saving) saving = during("save", "Saving…", doSave).finally(() => { saving = null; });
   return saving;
 }
 
+// ---- autosave (Hindsight only) ----
+// The app has no Save. Every edit ends in setDirty(true), which calls this, and
+// the set is written once the edits pause, or every few seconds if they don't.
+// Its server applies each save to the set as this page loaded it, so saves can
+// repeat: nothing reloads, the indices stay good, undo keeps its history and a
+// row undone away is simply not in the next one.
+const PAUSE = 600, LONGEST = 4000, RETRY = 5000;
+let saveTimer = null, unsavedSince = 0;
+export function autosave(wait) {
+  if (!S.app || S.liveMode) return;
+  if (!unsavedSince) unsavedSince = Date.now();
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    if (!S.dirty) return;
+    if (drag) autosave(300);  // a start being dragged isn't where it will be
+    else saveApp();
+  }, wait || Math.max(0, Math.min(PAUSE, unsavedSince + LONGEST - Date.now())));
+}
+
+// Saves until nothing is left, edits made meanwhile included. Resolves to
+// whether everything is on disk.
+function saveApp() {
+  if (!saving) saving = (async () => {
+    while (S.dirty && S.app && !S.liveMode) {
+      const at = S.edits;
+      unsavedSince = 0;
+      const { res, error } = await sendSave(savePayload());
+      if (!res) {
+        if (!S.saveError) toast("Couldn't save: " + error, { kind: "error" });
+        S.saveError = error;
+        syncSaveState();
+        autosave(RETRY);
+        return false;
+      }
+      S.saveError = null;
+      if (S.run) S.run = res.run;  // carrying on now warns that it was edited
+      if (S.edits === at) markSaved();
+    }
+    return true;
+  })().finally(() => { saving = null; });
+  return saving;
+}
+
+// Before anything that needs the set as it's shown to be on disk. A field
+// commits what was typed as it loses focus, the list's a moment after.
+export async function settle() {
+  const f = document.activeElement;
+  if (f && f.matches("input, textarea")) f.blur();
+  await new Promise(r => setTimeout(r, 0));
+  return save();
+}
+
+async function sendSave(payload) {
+  try {
+    const r = await fetch("/api/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    const res = await r.json();
+    return res.ok ? { res } : { error: res.error || "error " + r.status };
+  } catch (e) { return { error: "the editor did not answer" }; }
+}
+
 export async function doSave() {
+  const hasNew = S.tracks.some(t => t._new);
+  const starts = keptStarts();
+  const merged = S.tracks.some(t => starts.has(t) && starts.get(t) !== t.timestamp);
+  const payload = savePayload();
+  const { res, error } = await sendSave(payload);
+  if (!res) {
+    toast("Save failed: " + error, { kind: "error" });
+    return false;
+  }
+  // Always re-render: an edited artist/title changes the composite, and
+  // the thumb must re-request against the now-saved server state.
+  S.artVersion++;
+  // The picks are on the server now, so rows go back to previewing its
+  // regenerated composite instead of the raw image that was chosen.
+  S.tracks.forEach(t => { delete t._art; });
+  // The open panel is showing a pre-save preview and a "Save to apply"
+  // note, and after a reload its track object is stale; close it rather
+  // than leave either lying.
+  closeArtwork();
+  if (S.coverChoice !== undefined) { S.coverVersion = S.coverChoice ? Date.now() : null; S.coverChoice = undefined; }
+  // Inserted rows need real indices, and a save that re-sorted the tracks
+  // (a moved start) bumped the revision: either way, reload first.
+  if (hasNew || merged || res.revision !== revision) await load();
+  else render();
+  markSaved(); resetHistory(); toast("Saved");
+  return true;
+}
+
+const keptStarts = () => new Map(TL ? TL.keptWindows(S.tracks, setDuration()).map(w => [S.tracks[w.index], w.start]) : []);
+
+// Everything the page shows, as a save sends it.
+function savePayload() {
   // Existing rows map back by their stable server index (NOT array position,
   // which inserted rows shift); new rows carry a timestamp and no index.
-  const hasNew = S.tracks.some(t => t._new);
   // A kept track is written from its kept window's start, which a merge into
   // it from before moved back to that row's (#56). The server moves it like
   // any other start, and a reload then shows the start it saved.
-  const starts = new Map(TL ? TL.keptWindows(S.tracks, setDuration()).map(w => [S.tracks[w.index], w.start]) : []);
+  const starts = keptStarts();
   const startAt = t => (starts.has(t) ? starts.get(t) : t.timestamp);
-  const merged = S.tracks.some(t => startAt(t) !== t.timestamp);
   const payload = { revision: revision, summary: summaryEl.value,
                     episode: { title: epTitle.value, artist: epArtist.value, ...(S.app ? { date: epDate.value } : {}) },
                     tracks: S.tracks.map(t => {
@@ -150,31 +246,7 @@ export async function doSave() {
     return edit;
   }) };
   if (S.coverChoice !== undefined) payload.cover = S.coverChoice;
-  try {
-    const r = await fetch("/api/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-    const res = await r.json();
-    if (res.ok) {
-      // Always re-render: an edited artist/title changes the composite, and
-      // the thumb must re-request against the now-saved server state.
-      S.artVersion++;
-      // The picks are on the server now, so rows go back to previewing its
-      // regenerated composite instead of the raw image that was chosen.
-      S.tracks.forEach(t => { delete t._art; });
-      // The open panel is showing a pre-save preview and a "Save to apply"
-      // note, and after a reload its track object is stale; close it rather
-      // than leave either lying.
-      closeArtwork();
-      if (S.coverChoice !== undefined) { S.coverVersion = S.coverChoice ? Date.now() : null; S.coverChoice = undefined; }
-      // Inserted rows need real indices, and a save that re-sorted the tracks
-      // (a moved start) bumped the revision: either way, reload first.
-      if (hasNew || merged || res.revision !== revision) await load();
-      else render();
-      markSaved(); resetHistory(); toast("Saved");
-      return true;
-    }
-    toast("Save failed: " + (res.error || r.status), { kind: "error" });
-  } catch (e) { toast("Save failed: the editor's server did not answer", { kind: "error" }); }
-  return false;
+  return payload;
 }
 
 // Done (#61): unsaved work gets the three answers a desktop app gives, as an

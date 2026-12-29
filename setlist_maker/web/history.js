@@ -3,7 +3,7 @@
 import { S } from "./state.js";
 import { autosizeSummary, epArtist, epDate, epTitle, summaryEl, toast } from "./dom.js";
 import { closeArtwork } from "./artwork.js";
-import { render } from "./main.js";
+import { autosave, render } from "./main.js";
 
 summaryEl.addEventListener("input", () => { setDirty(true); autosizeSummary(); });
 
@@ -11,7 +11,7 @@ export function setDirty(v) {
   if (v && S.liveMode) return;  // nothing on a live page may be saved over by the run
   S.dirty = v;
   syncSaveState();
-  if (v) recordChange();
+  if (v) { S.edits++; recordChange(); autosave(); }
 }
 
 // ---- save state (#62) ----
@@ -19,7 +19,17 @@ export function setDirty(v) {
 // toolbar says "Edited" beside the set's name, and the tab title starts with
 // a dot. Once saved, the toolbar says how long ago, refreshed every 30s.
 const saveStateEl = document.getElementById("savestate");
+// The app saves by itself (main.js autosave()), so there it only says that it
+// has, or that it couldn't.
 export function syncSaveState() {
+  if (S.app) {
+    document.title = (S.fileName || "Hindsight") + " — Hindsight";
+    saveStateEl.className = S.saveError ? "failed" : "saved";
+    saveStateEl.textContent = S.liveMode || !S.tracks.length ? "" : S.saveError ? "Not saved" : S.dirty ? "Saving…" : S.savedAt ? "Saved" : "";
+    saveStateEl.title = S.saveError ? S.saveError + ". Trying again every few seconds."
+      : S.savedAt ? "Saved at " + new Date(S.savedAt).toLocaleTimeString() : "";
+    return;
+  }
   document.getElementById("save").disabled = !S.dirty;
   document.title = (S.dirty ? "• " : "") + (S.fileName || "Editor") + " — Setlist Maker";
   saveStateEl.className = S.dirty ? "dirty" : S.savedAt ? "saved" : "";
@@ -28,6 +38,7 @@ export function syncSaveState() {
 }
 export function markSaved() {
   S.savedAt = Date.now();
+  savedAt = stepAt;
   setDirty(false);
 }
 function ago(at) {
@@ -49,6 +60,7 @@ setInterval(() => { if (!S.dirty && S.savedAt) syncSaveState(); }, 30000);
 // changed no track -- typing in the description, which has its own native
 // undo -- is dropped. Saving clears the history: an inserted row gets its real
 // index from the server then, and undoing past that would re-send it as new.
+// (Not in the app, whose saves leave the page's rows and indices alone.)
 export let steps = [], stepAt = 0, savedAt = 0, recordQueued = false, savedText = "";
 // The description and the episode title/artist are text fields with their
 // own native undo, so they stay out of the steps and are compared instead.
@@ -99,7 +111,10 @@ export function restore(to) {
     if (S[k] && !S.tracks.includes(S[k])) S[k] = null;
   }
   closeArtwork();  // it may show a pick being undone
-  S.dirty = stepAt !== savedAt || textState() !== savedText;
+  // The app may be saving the state just left, so there it's always saved again.
+  S.dirty = S.app || stepAt !== savedAt || textState() !== savedText;
+  S.edits++;
+  autosave();
   syncSaveState();
   syncHistoryButtons();
   render();

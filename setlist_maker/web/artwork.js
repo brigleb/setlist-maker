@@ -48,10 +48,13 @@ export let artTrack = null;
 export let artCurrentUrl = null;
 export let artProbeSeq = 0;   // orders overlapping paste-a-URL probes; see useTypedUrl
 
+// The app saves a choice by itself; the Python editor needs telling.
+const toKeep = () => S.app ? "." : " — Save to keep it.";
+
 export function setPickNote(url) {
   artNote.textContent = url
-    ? "Chosen — Save to keep it."
-    : "Found automatically — Save to keep it.";
+    ? "Chosen" + toKeep()
+    : "Found automatically" + toKeep();
   artNote.hidden = false;
 }
 
@@ -547,7 +550,7 @@ export function renderCover() {
   sheetThumb.style.backgroundImage = art;
   sheetThumb.classList.toggle("empty", !art);
   coverNote(src
-    ? (typeof S.coverChoice === "string" ? "Your cover — Save to keep it." : "Your uploaded cover.")
+    ? (typeof S.coverChoice === "string" ? "Your cover" + toKeep() : "Your uploaded cover.")
     : star ? "Uses the artwork of " + trackName(star) + "."
     : "Uses the first track with artwork. Drop an image here to use your own.");
 }
@@ -575,7 +578,7 @@ export async function uploadCover(file) {
     S.tracks.forEach(t => { t.episode_cover = false; });  // one episode cover
     setDirty(true);
     render();
-    toast("Episode cover set — Save to keep it");
+    toast("Episode cover set" + (S.app ? "" : " — Save to keep it"));
   } catch (e) {
     renderCover();
     toast(e.message, { kind: "error" });

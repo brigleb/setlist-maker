@@ -143,12 +143,19 @@ pub fn normalize_image(data: &[u8], max_edge: u32) -> Result<Vec<u8>, UploadErro
 
 /// Normalizes and stores an uploaded image; returns its `upload:` reference.
 pub fn store_upload(artwork_dir: &Path, data: &[u8]) -> Result<String, UploadError> {
-    let stored = normalize_image(data, MAX_STORED_EDGE)?;
-    let name = crate::sha256_hex(&stored);
+    Ok(keep_image(
+        artwork_dir,
+        &normalize_image(data, MAX_STORED_EDGE)?,
+    )?)
+}
+
+/// Stores an image as it is, unless it's there already; returns its `upload:` reference.
+pub fn keep_image(artwork_dir: &Path, stored: &[u8]) -> io::Result<String> {
+    let name = crate::sha256_hex(stored);
     let name = &name[..24];
     let path = artwork_dir.join(format!("{name}.jpg"));
     if !path.exists() {
-        atomic_write(&path, &stored)?;
+        atomic_write(&path, stored)?;
     }
     Ok(format!("{UPLOAD_PREFIX}{name}.jpg"))
 }

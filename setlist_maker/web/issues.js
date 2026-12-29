@@ -19,7 +19,7 @@ function Issue({ x }) {
   const run = f => e => {
     e.stopPropagation();
     applyFix(f);
-    if (!f.sample) toast(f.label + " — ⌘Z undoes it, Save writes it");
+    if (!f.sample) toast(f.label + (S.app ? " — ⌘Z undoes it" : " — ⌘Z undoes it, Save writes it"));
   };
   const dismiss = e => { e.stopPropagation(); dismissedIssues.add(x.key); renderIssues(); };
   return html`

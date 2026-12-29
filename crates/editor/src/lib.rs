@@ -12,6 +12,7 @@ mod routes;
 mod session;
 #[cfg(test)]
 mod tests;
+mod versions;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -38,6 +39,8 @@ pub struct Config {
     /// Between Shazam calls, and the waits before each retry.
     pub delay: Duration,
     pub backoff: Vec<Duration>,
+    /// An edit after this long without one starts a new version.
+    pub version_gap: Duration,
     /// The most audio one reply carries. The app's webview takes each reply as one buffer, so
     /// it caps (and always asks for ranges anyway); `serve` streams and doesn't.
     pub audio_cap: Option<u64>,
@@ -60,6 +63,7 @@ impl Config {
             listener: Box::new(shazam_listener),
             delay: session::DELAY,
             backoff: BACKOFF.to_vec(),
+            version_gap: versions::GAP,
             audio_cap: None,
             find_claude: Box::new(|| None),
             on_close: Box::new(|| {}),

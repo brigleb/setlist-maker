@@ -14,6 +14,7 @@ use hindsight_core::audio::undecoded_seconds;
 use hindsight_core::engine::boundary::{BoundaryEngine, EngineConfig};
 use hindsight_core::model::progress::{Ended, load_progress, progress_path_for};
 use hindsight_core::model::store::AUDIO_EXTENSIONS;
+use hindsight_core::model::versions::{Kind, millis};
 use hindsight_core::model::{CorrectionsDb, Probe, Tracklist, find_audio_file, load_tracklist};
 use hindsight_core::run::{
     self, Clock, Existing, Listener, Note, Options, Questions, Sampler, SetPaths, StopSignal,
@@ -29,8 +30,16 @@ pub struct OpenSet {
     pub tracklist_path: PathBuf,
     pub audio: Option<PathBuf>,
     pub progress: PathBuf,
+    /// The set as saved.
     pub tracklist: Tracklist,
     pub corrections: CorrectionsDb,
+    /// The set as the page loaded it, which is what its indices name and what every save is
+    /// applied to.
+    pub loaded: Loaded,
+    /// When the files last changed, and when a version was last kept, as [`millis`]. Zero for
+    /// the second until this session keeps one.
+    pub saved_at: u64,
+    pub kept_at: u64,
     /// A run that stopped early and can carry on, and whether the tracklist was edited since.
     pub unfinished: Option<Unfinished>,
     /// The recording's length from its packets, once asked for.
@@ -39,7 +48,30 @@ pub struct OpenSet {
     pub sampler: SamplerSlot,
 }
 
+/// What a page's saves start from. The page saves itself after every edit, and each save
+/// carries everything it shows: applying that to the set as loaded, rather than to the last
+/// save, is what lets it send a new row twice, or leave one out after an undo, and end up with
+/// exactly what's on screen. Corrections too: only the name a track ends with is learned.
+pub struct Loaded {
+    pub tracklist: Tracklist,
+    pub corrections: CorrectionsDb,
+    /// The cover then, once a save has changed it.
+    pub cover: Option<Option<String>>,
+    /// Whether a save has landed since.
+    pub changed: bool,
+}
+
 impl OpenSet {
+    /// A page is loading the set as it stands: its saves start from here.
+    pub fn reload(&mut self) {
+        self.loaded = Loaded {
+            tracklist: self.tracklist.clone(),
+            corrections: self.corrections.clone(),
+            cover: None,
+            changed: false,
+        };
+    }
+
     pub fn duration(&self) -> Option<f64> {
         *self.duration.get_or_init(|| {
             let audio = self.audio.as_ref().filter(|a| a.is_file())?;
@@ -310,7 +342,18 @@ impl Editor {
         let audio = audio.filter(|a| a.exists());
         let progress = progress_path_for(tracklist_path, audio.as_deref());
         let unfinished = unfinished_run(audio.as_deref());
+        let saved_at = std::fs::metadata(tracklist_path)
+            .and_then(|m| m.modified())
+            .map_or(0, millis);
         Ok(OpenSet {
+            loaded: Loaded {
+                tracklist: tracklist.clone(),
+                corrections: corrections.clone(),
+                cover: None,
+                changed: false,
+            },
+            saved_at,
+            kept_at: 0,
             tracklist_path: tracklist_path.to_path_buf(),
             audio,
             progress,
@@ -479,10 +522,26 @@ impl Editor {
             Some(&corrections),
             run::now_stamp(),
         );
+        // A run carried on, or done again, writes over the edits made since.
+        if let Ok(old) = load_tracklist(&job.paths.tracklist) {
+            let at = std::fs::metadata(&job.paths.tracklist).and_then(|m| m.modified());
+            self.keep_version(
+                &old.tracklist,
+                &job.paths.tracklist,
+                at.map_or(0, millis),
+                Kind::Replaced,
+            );
+        }
         run::finalize(&tracklist, &outcome, &job.paths)
             .map_err(|e| format!("can't save {}: {e}", job.paths.tracklist.display()))?;
-        self.open_set(&job.paths.tracklist, Some(job.audio.clone()))
-            .map(Some)
+        let set = self.open_set(&job.paths.tracklist, Some(job.audio.clone()))?;
+        self.keep_version(
+            &set.tracklist,
+            &set.tracklist_path,
+            set.saved_at,
+            Kind::Identified,
+        );
+        Ok(Some(set))
     }
 }
 

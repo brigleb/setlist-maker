@@ -57,7 +57,7 @@
     <div class="brand">
       <div class="appmark"><svg class="ic" aria-hidden="true"><use href="#i-waveform"/></svg></div>
       <div class="brand-text">
-        <div class="file"><span id="file">—</span><span id="savestate"></span><span id="livepill" title="Following the run as it samples; editing opens when it finishes">identifying</span></div>
+        <div class="file"><span id="file">—</span><button id="set-menu" type="button" title="Earlier versions of this set" aria-label="Earlier versions of this set" aria-haspopup="dialog"><svg class="ic" aria-hidden="true"><use href="#i-history"/></svg></button><span id="savestate"></span><span id="livepill" title="Following the run as it samples; editing opens when it finishes">identifying</span></div>
         <div class="counts" id="counts"></div>
       </div>
     </div>
@@ -217,6 +217,15 @@
         </div>
       </div>
     </div>
+  </dialog>
+  <!-- Earlier versions (Hindsight only, web/versions.js): the list, or one of them. -->
+  <dialog id="versions-dialog" class="sheet" aria-labelledby="ver-title">
+    <div class="sheet-head"><h2 id="ver-title">Earlier versions</h2><button class="xbtn" type="button" data-close aria-label="Close" title="Close (Esc)"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <p id="ver-intro">Changes save as you make them. Going back keeps what you have now as a version too.</p>
+    <ul id="ver-list"></ul>
+    <p id="ver-none" hidden>There are none yet. The first is kept when you change something.</p>
+    <div id="ver-one" hidden><p id="ver-sum"></p><ol id="ver-tracks"></ol></div>
+    <div class="ex-foot"><button id="ver-back" class="artbtn" type="button" hidden>All versions</button><button id="ver-go" class="artbtn on" type="button" hidden>Go back to this version</button></div>
   </dialog>
   <!-- Export (Hindsight only, web/export.js): one of its three panes shows at a time. -->
   <dialog id="export-dialog" class="sheet" aria-labelledby="export-title">

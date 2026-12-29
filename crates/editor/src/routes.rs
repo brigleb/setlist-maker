@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use serde_json::{Map, Value, json};
 
@@ -20,6 +20,7 @@ use hindsight_core::model::uploads::{
     MAX_UPLOAD_BYTES, UploadError, artwork_dir_for, cover_path_for, is_upload_ref,
     set_episode_cover, store_upload, upload_path,
 };
+use hindsight_core::model::versions::{Contents, millis};
 use hindsight_core::model::{Track, Tracklist, save_tracklist};
 use hindsight_core::run::{self, Sampler};
 use hindsight_core::summary;
@@ -140,6 +141,7 @@ impl Editor {
             "/api/summary" => Reply::ok(json!({"available": self.claude().is_some()})),
             "/api/export" => self.export_info(req),
             "/api/export/job" => self.export_job(),
+            "/api/versions" => self.versions(req),
             "/api/pending" => Reply::ok(json!({"path": self.state().pending.take()})),
             _ => Reply::status(404, "not found"),
         }
@@ -158,6 +160,7 @@ impl Editor {
                 json!({"ok": true})
             }),
             "/api/export" => body().and_then(|b| self.export(&b)),
+            "/api/versions/restore" => body().and_then(|b| self.restore(&b)),
             "/api/export/cancel" => Ok(self.stop_export()),
             "/api/export/reveal" => self.reveal_export(),
             "/api/upload/path" => return self.upload_path(&req.body),
@@ -190,7 +193,14 @@ impl Editor {
     }
 
     fn tracklist(&self) -> Reply {
-        let state = self.state();
+        let mut state = self.state();
+        // The page's indices are about to mean the set as it's now saved.
+        if let Phase::Editing(set) = &mut state.phase
+            && set.loaded.changed
+        {
+            set.reload();
+            state.revision += 1;
+        }
         let (mut api, tracklist_path, audio) = match &state.phase {
             Phase::Empty => {
                 return Reply::ok(json!({"open": false, "notice": state.notice}));
@@ -367,7 +377,12 @@ impl Editor {
         let current = self
             .current()
             .ok_or_else(|| Reply::status(404, "no set is open"))?;
-        let tracks = &current.tracklist.tracks;
+        // The page's indices name the tracks it loaded, whatever it has saved since.
+        let loaded = match &self.state().phase {
+            Phase::Editing(set) => Some(set.loaded.tracklist.tracks.clone()),
+            _ => None,
+        };
+        let tracks = loaded.as_ref().unwrap_or(&current.tracklist.tracks);
         let mut track = tracks
             .get(index)
             .ok_or_else(|| Reply::status(404, "no such track"))?;
@@ -475,6 +490,9 @@ impl Editor {
         }
     }
 
+    /// Saves everything the page shows. The page sends it after every edit, and it's applied to
+    /// the set as the page loaded it (see [`crate::session::Loaded`]), so saves can repeat. What
+    /// a payload leaves out goes back to how it was loaded, apart from the episode's tags.
     fn save(&self, body: &[u8]) -> Reply {
         let _writing = self.writing.lock().unwrap_or_else(|e| e.into_inner());
         let mut state = self.state();
@@ -542,15 +560,26 @@ impl Editor {
             Ok(c) => c,
             Err(e) => return Reply::error(400, e),
         };
-        let reordered = match api::apply_edits(
-            &mut set.tracklist,
+        let mut tracklist = set.loaded.tracklist.clone();
+        let mut corrections = set.loaded.corrections.clone();
+        if let Err(e) = api::apply_edits(
+            &mut tracklist,
             &edits,
-            Some(&mut set.corrections),
+            Some(&mut corrections),
             data.get("summary"),
         ) {
-            Ok(r) => r,
-            Err(e) => return Reply::error(400, e),
-        };
+            return Reply::error(400, e);
+        }
+        // Going back to the cover as loaded is only a change if a save changed it.
+        let cover = cover.or_else(|| set.loaded.cover.clone());
+        let before = self.version_due(set);
+        if cover.is_some() && set.loaded.cover.is_none() {
+            let tags = episode_tags_in(&self.config.config_dir, &set.tracklist_path);
+            set.loaded.cover = Some(Contents::of(&set.tracklist, &tags, &set.tracklist_path).cover);
+        }
+        set.tracklist = tracklist;
+        set.corrections = corrections;
+        set.loaded.changed = true;
         if let Some(Some(_)) = &cover {
             // One episode cover: an uploaded one replaces the starred track.
             for t in &mut set.tracklist.tracks {
@@ -590,15 +619,20 @@ impl Editor {
         if set.unfinished.is_some() {
             set.unfinished = unfinished_run(set.audio.as_deref());
         }
-        if reordered {
-            state.revision += 1;
-        }
         if let Err(why) = written {
             return Reply::error(500, why);
         }
-        Reply::ok(
-            json!({"ok": true, "rejected": rejected, "edited": edited, "revision": state.revision}),
-        )
+        if let Some(before) = before {
+            self.keep_before(set, before);
+        }
+        set.saved_at = millis(SystemTime::now());
+        Reply::ok(json!({
+            "ok": true,
+            "rejected": rejected,
+            "edited": edited,
+            "revision": revision,
+            "run": set.unfinished,
+        }))
     }
 
     fn sample(&self, body: &[u8]) -> Reply {
@@ -772,7 +806,11 @@ impl Editor {
             &mut |_| {},
         );
         let episode: &Episode = &prepared.episode;
-        match chapters::embed(&audio, episode, &prepared.chapters) {
+        let embedded = chapters::embed(&audio, episode, &prepared.chapters);
+        if embedded.is_ok() {
+            self.keep_exported(&tracklist, &tracklist_path);
+        }
+        match embedded {
             Ok(_) => Reply::ok(json!({
                 "ok": true,
                 "chapters": prepared.chapters.len(),

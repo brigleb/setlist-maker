@@ -756,7 +756,8 @@ CLI application with the following modules:
   toolbar), `keys` (the keyboard map), `app` (the Rust app's drop screen, window and Dock drops, run
   controls and Generate; inert under this server, which never answers `open` in `/api/tracklist`),
   `export` (the Rust app's Export sheet: `crates/editor/src/export.rs`, encoding with the FLAME
-  sources vendored in `crates/flame`)
+  sources vendored in `crates/flame`), `versions` (the Rust app's earlier versions:
+  `crates/editor/src/versions.rs`)
   and `main` (load, render, save, Done, the live poll). `main` is the entry and
   imports the rest.
 - **State that more than one module reassigns lives on `S` in `state.js`**, because an imported
@@ -771,6 +772,12 @@ CLI application with the following modules:
   player stayed disabled, and every playback key did nothing.
 - `test_every_module_import_is_exported` is the only check on the imports: with no bundler, a
   bad import fails only in the browser and takes the whole page down.
+- **The Rust app has no Save** (`S.app`): `setDirty(true)` calls `main.autosave()`. Its server
+  applies every save to the set *as the page loaded it* (`session::Loaded`), not to the last save,
+  so saves repeat safely: indices stay good, undo keeps its history past a save, and only the name
+  a track ends with is learned as a correction. A `GET /api/tracklist` is what moves that base on.
+  Python's editor keeps Save, and `doSave()` is only its path. Before anything that needs the
+  set on disk, `await settle()`.
 - **Rendering is Preact** (#53): vendored Preact 10 and htm (tagged templates, so no JSX and no
   build). See `web/LICENSES.md` for versions and hashes; an import map in the page resolves the
   bare `"preact"` the hooks file imports, and the page's own modules go through `ui.js` only.

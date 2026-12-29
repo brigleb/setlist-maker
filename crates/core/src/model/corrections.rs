@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 use super::fileio::{atomic_write, config_dir};
 use super::track::Tracklist;
 
+#[derive(Clone)]
 pub struct CorrectionsDb {
     path: PathBuf,
     /// Keyed by [`key`]; values kept as loaded so a re-save writes back what it read.
@@ -132,6 +133,12 @@ impl CorrectionsDb {
                 "corrected_at": iso_now(),
             }),
         );
+    }
+
+    /// Forgets what was learned about these names: the user went back to them, and a
+    /// correction still held would change them again the next time the set opens.
+    pub fn forget(&mut self, artist: &str, title: &str) {
+        self.corrections.shift_remove(&key(artist, title));
     }
 
     /// The corrected `(artist, title)` for what Shazam said, if one was learned. A hand-edited

@@ -354,6 +354,7 @@ impl Editor {
         // By path: the embed renamed a new file over the one the handle has open.
         let mut finished = fs::File::open(made.path())?;
         atomic_replace(&order.to, |out| io::copy(&mut finished, out).map(|_| ()))?;
+        self.keep_exported(&order.tracklist, &order.tracklist_path);
         Ok(Made {
             size: fs::metadata(&order.to)?.len(),
             path: order.to.clone(),

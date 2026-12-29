@@ -142,6 +142,7 @@ fn fixture_with(audio_cap: Option<u64>) -> Fixture {
         }),
         delay: Duration::ZERO,
         backoff: vec![Duration::ZERO],
+        version_gap: Duration::ZERO,
         audio_cap,
         find_claude: Box::new(|| None),
         on_close: Box::new(move || *c.lock().unwrap() = true),
@@ -311,7 +312,7 @@ fn what_a_drop_opens() {
 }
 
 #[test]
-fn a_save_writes_the_files_learns_the_correction_and_bumps_the_revision_on_a_reorder() {
+fn a_save_writes_the_files_and_learns_the_correction_and_a_reload_moves_the_revision() {
     let f = fixture();
     f.open(&f.sample_set());
     let revision = f.tracklist()["revision"].as_u64().unwrap();
@@ -325,7 +326,7 @@ fn a_save_writes_the_files_learns_the_correction_and_bumps_the_revision_on_a_reo
     assert_eq!(r.status, 200, "{}", r.body_json());
     assert_eq!(
         r.body_json(),
-        json!({"ok": true, "rejected": 1, "edited": 1, "revision": revision})
+        json!({"ok": true, "rejected": 1, "edited": 1, "revision": revision, "run": null})
     );
     let saved = load_tracklist(&f.path("set_tracklist.md"))
         .unwrap()
@@ -340,11 +341,12 @@ fn a_save_writes_the_files_learns_the_correction_and_bumps_the_revision_on_a_reo
         json!({"title": "Ep 1", "artist": "DJ X", "date": ""})
     );
 
-    // An insert re-sorts, so the revision moves and the old one is refused.
-    let r = f.post("/api/save", json!({"revision": revision, "tracks": [{"artist": "New", "title": "Row", "timestamp": 90}]}));
-    assert_eq!(r.body_json()["revision"], revision + 1);
+    // Loading the page again makes its indices mean the saved set, so older ones are refused.
+    let now = f.tracklist()["revision"].as_u64().unwrap();
+    assert!(now > revision);
     let stale = f.post("/api/save", json!({"revision": revision, "tracks": []}));
     assert_eq!(stale.status, 409);
+    assert_eq!(f.tracklist()["revision"], now, "nothing saved since");
     // No revision (an older page) isn't checked.
     assert_eq!(f.post("/api/save", json!({"tracks": []})).status, 200);
 }
@@ -719,12 +721,28 @@ fn finish_now_writes_what_was_heard_and_stop_leaves_only_the_progress() {
     let api = f.tracklist();
     assert_eq!(api["run"]["ended"], "finished_early");
     assert_eq!(api["run"]["edited"], false);
+    let title = json!([{"index": 0, "artist": "Me", "title": "Mine"}]);
+    let r = f.post("/api/save", json!({"tracks": title}));
+    assert_eq!(r.body_json()["run"]["edited"], true);
     // Continue identifying carries on from there.
     assert_eq!(f.post("/api/continue", json!({})).status, 200);
     assert_eq!(f.tracklist()["live"], true);
     f.gate.allow(10_000);
     f.wait_until("the editor again", |f| f.tracklist()["live"] == false);
     assert_eq!(f.tracklist()["run"], Value::Null);
+    // It wrote over that edit, which is kept, between what the two runs wrote.
+    let v = f.get("/api/versions").body_json();
+    assert_eq!(v["now"]["kind"], "identified");
+    let kinds: Vec<&Value> = v["versions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| &v["kind"])
+        .collect();
+    assert_eq!(kinds, ["replaced", "identified"]);
+    let at = &v["versions"][0]["at"];
+    let edited = f.get(&format!("/api/versions?at={at}")).body_json();
+    assert_eq!(edited["tracks"][0]["title"], "Mine");
     assert!(
         load_progress(&f.path("set_progress.json"))
             .unwrap()
@@ -1043,4 +1061,106 @@ fn an_mp3_set_offers_its_tags_and_the_wav_beside_it_only_if_its_the_same_length(
     assert_eq!(f.get("/api/export").json()["from"], Value::Null);
     wav(&f.path("set.wav"), 12);
     assert_eq!(f.get("/api/export").json()["from"]["name"], "set.wav");
+}
+
+/// The set's names on disk, in order.
+fn titles(f: &Fixture) -> Vec<String> {
+    let saved = load_tracklist(&f.path("set_tracklist.md")).unwrap();
+    let tracks = saved.tracklist.tracks;
+    tracks.into_iter().map(|t| t.title).collect()
+}
+
+#[test]
+fn saves_repeat_and_end_with_what_the_page_shows() {
+    let f = fixture();
+    f.open(&f.sample_set());
+    let revision = f.tracklist()["revision"].clone();
+    let was = titles(&f);
+    let save = |tracks: Value| {
+        let r = f.post("/api/save", json!({"revision": revision, "tracks": tracks}));
+        assert_eq!(r.status, 200, "{}", r.body_json());
+        assert_eq!(
+            r.body_json()["revision"],
+            revision,
+            "the page's indices stay good"
+        );
+    };
+    let new = json!({"artist": "New", "title": "Row", "timestamp": 90});
+    // The same new row three times over is one row, though it has re-sorted the list...
+    for name in ["H", "Harder", "Harder Better"] {
+        save(
+            json!([{"index": 0, "artist": "Daft Punk", "title": name}, new,
+                    {"index": 1, "artist": "Chems", "title": "Two", "timestamp": 200}]),
+        );
+    }
+    let now = titles(&f);
+    assert_eq!(now[..3], ["Harder Better", "Row", "Two"]);
+    assert_eq!(now.len(), was.len() + 1);
+    // ...only the last name is learned, once...
+    let learned = fs::read_to_string(f.path("config/corrections.json")).unwrap();
+    assert!(learned.contains("Harder Better") && !learned.contains("\"Harder\""));
+    // ...and undoing it all undoes it all.
+    save(json!([]));
+    assert_eq!(titles(&f), was);
+    let learned = fs::read_to_string(f.path("config/corrections.json")).unwrap();
+    assert!(!learned.contains("Harder"));
+}
+
+#[test]
+fn undoing_a_new_cover_brings_the_old_one_back() {
+    let f = fixture();
+    let md = f.sample_set();
+    fs::write(f.path("set_cover.jpg"), b"by hand").unwrap();
+    f.open(&md);
+    fs::write(f.path("new.png"), png()).unwrap();
+    let up = f.post("/api/upload/path", json!({"path": f.path("new.png")}));
+    let new = up.body_json()["ref"].clone();
+    let cover = || fs::read(f.path("set_cover.jpg")).ok();
+    f.post("/api/save", json!({"cover": new}));
+    assert!(cover().is_some_and(|c| c != b"by hand"));
+    f.post("/api/save", json!({"cover": null}));
+    assert_eq!(cover(), None);
+    f.post("/api/save", json!({}));
+    assert_eq!(cover().as_deref(), Some(&b"by hand"[..]));
+}
+
+#[test]
+fn an_earlier_version_can_be_looked_at_and_gone_back_to() {
+    let f = fixture();
+    f.open(&f.sample_set());
+    let was = titles(&f);
+    let versions = || f.get("/api/versions").body_json();
+    assert_eq!(versions()["versions"], json!([]));
+    // Saving what's there already is not a change.
+    f.post("/api/save", json!({"tracks": []}));
+    assert_eq!(versions()["versions"], json!([]));
+
+    let edit = json!({"tracks": [{"index": 0, "artist": "Daft Punk", "title": "Wrong"}],
+                      "summary": "Mine.", "episode": {"title": "Ep", "artist": "Me"}});
+    assert_eq!(f.post("/api/save", edit).status, 200);
+    let v = versions();
+    assert_eq!(v["versions"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        v["now"]["changes"],
+        "Renamed 1 track, changed the description, changed the title, artist or date"
+    );
+    let at = v["versions"][0]["at"].clone();
+    let one = f.get(&format!("/api/versions?at={at}")).body_json();
+    assert_eq!(one["tracks"][0]["change"], "renamed");
+    assert_eq!(one["same"], false);
+
+    let revision = f.tracklist()["revision"].as_u64().unwrap();
+    let r = f.post("/api/versions/restore", json!({"at": at}));
+    assert_eq!(r.status, 200, "{}", r.body_json());
+    assert_eq!(titles(&f), was);
+    let api = f.tracklist();
+    assert!(api["revision"].as_u64().unwrap() > revision);
+    assert_eq!(api["summary"], Value::Null);
+    // What was left is a version now, and opening the set again doesn't correct it back.
+    let v = versions();
+    assert_eq!(v["versions"].as_array().unwrap().len(), 2);
+    f.post("/api/open", json!({"path": f.path("set_tracklist.md")}));
+    assert_eq!(f.tracklist()["tracks"][0]["title"], was[0].as_str());
+    let gone = f.post("/api/versions/restore", json!({"at": 1}));
+    assert_eq!(gone.status, 404);
 }

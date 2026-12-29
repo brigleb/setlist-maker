@@ -85,6 +85,11 @@ header { background:var(--card); border-bottom:1px solid var(--line); padding:9p
    when (history.js). */
 #savestate { font-size:12px; font-weight:500; color:var(--muted); display:inline-flex; align-items:center; gap:5px; flex:none; }
 #savestate:empty { display:none; }
+#savestate.failed { color:var(--danger); }
+/* The app saves by itself; its versions are behind the button by the name. */
+body.app #save, body:not(.app) #set-menu, body.live #set-menu, body.empty #set-menu { display:none; }
+#set-menu { border:none; background:none; color:var(--muted); width:24px; height:24px; margin:-3px -4px; padding:0; align-self:center; border-radius:6px; display:grid; place-items:center; flex:none; cursor:pointer; font-size:13px; }
+#set-menu:hover { background:var(--chip-bg); color:var(--text); }
 #savestate.dirty { color:var(--text-soft); }
 #savestate.dirty::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--accent); }
 #activity { flex:1 1 auto; min-width:0; display:flex; justify-content:center; gap:8px; overflow:hidden; }
@@ -519,6 +524,23 @@ body.closed { display:flex; align-items:center; justify-content:center; }
 .pal-none { color:var(--muted); font-size:13px; padding:14px 10px; }
 #pal-foot { display:flex; gap:16px; padding:8px 16px; border-top:1px solid var(--line); color:var(--muted); font-size:11px; flex:none; }
 #pal-foot kbd { font-size:10px; padding:0 4px; }
+
+/* ---- earlier versions (Hindsight only) ---- */
+#versions-dialog { width:560px; max-height:min(680px, calc(100dvh - 40px)); font-size:13px; }
+#versions-dialog p { margin:0; color:var(--muted); line-height:1.4; }
+#ver-list, #ver-tracks { list-style:none; margin:0; padding:0; }
+#ver-list, #ver-one { overflow:auto; min-height:0; scrollbar-width:thin; scrollbar-color:var(--scroll) transparent; }
+#ver-list, #ver-tracks { border-top:1px solid var(--line); }
+#ver-one p { margin-bottom:10px; }
+.ver { display:flex; align-items:center; gap:12px; padding:10px 2px; border-bottom:1px solid var(--line); }
+.ver-words { flex:1; min-width:0; line-height:1.4; }
+.ver-when { font-weight:600; }
+.ver-what { color:var(--muted); }
+#ver-tracks li { display:grid; grid-template-columns:58px minmax(0,1fr) auto; gap:8px; padding:5px 6px; border-bottom:1px solid var(--hairline); }
+#ver-tracks .differs { background:var(--focus-bg); }
+.ver-time { color:var(--muted); font-variant-numeric:tabular-nums; }
+.ver-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ver-change { color:var(--muted); }
 
 /* ---- Export (Hindsight only) ---- */
 #export-dialog { width:600px; overflow:auto; }
