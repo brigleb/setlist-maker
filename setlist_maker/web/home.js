@@ -11,7 +11,7 @@ import { html, Icon, render } from "./ui.js";
 import { done, endRunChoice, openPath, post } from "./app.js";
 import { load } from "./main.js";
 import { openExport } from "./export.js";
-import { openPublishSettings } from "./publish.js";
+import { openPublish, openPublishSettings } from "./publish.js";
 
 const root = document.getElementById("home");
 const side = document.getElementById("home-side");
@@ -167,6 +167,11 @@ async function exportAgain(s) {
   if (!S.atHome && !S.liveMode) openExport();
 }
 
+async function publishedDetails(s) {
+  await openPath(s.path);
+  if (!S.atHome && !S.liveMode) openPublish();
+}
+
 async function send(path, body) {
   const j = await post(path, body).catch(() => ({ ok: false, error: "Hindsight did not answer" }));
   if (!j.ok) toast(j.error, { kind: "error" });
@@ -278,6 +283,7 @@ function Card({ s, words }) {
       <b>${s.title}</b><span>${heard || facts(s)}</span>
       ${s.cloud && html`<span class="card-cloud">In iCloud</span>`}
     </button>
+    ${s.stage === "published" && html`<button class="made-from" type="button" title="The published MP3's address, size and duration" onClick=${() => publishedDetails(s)}>Published details</button>`}
     <${MadeFrom} s=${s} />
     ${s.hidden && html`<button class="tbtn" type="button" onClick=${() => hide(s, false)}>Put back</button>`}
   </li>`;

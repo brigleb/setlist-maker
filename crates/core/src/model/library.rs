@@ -817,6 +817,7 @@ mod tests {
             address: "https://media.example.com/a.mp3".into(),
             name: "a.mp3".into(),
             size: 9_000,
+            seconds: None,
         };
         keep_published(&keys(&f).path, &uploaded).unwrap();
         assert_eq!(keys(&f).stage, Stage::Published);

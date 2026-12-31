@@ -16,6 +16,7 @@ use hindsight_core::model::episode::{
     clean_date, clean_tag, episode_tags_in, save_episode_tags_in,
 };
 use hindsight_core::model::progress::{append_probe, load_progress};
+use hindsight_core::model::publish::published;
 use hindsight_core::model::uploads::{
     MAX_UPLOAD_BYTES, UploadError, artwork_dir_for, cover_path_for, is_upload_ref,
     set_episode_cover, store_upload, upload_path,
@@ -246,6 +247,7 @@ impl Editor {
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(Value::Null, |d| json!(d.as_millis() as u64));
+        api["published"] = json!(published(&tracklist_path).is_some());
         let tags = episode_tags_in(&self.config.config_dir, &tracklist_path);
         api["episode"] = json!({"title": tags.title, "artist": tags.artist, "date": tags.date});
         api["can_embed"] = json!(audio.as_deref().is_some_and(|a| { is_mp3_file(a) }));

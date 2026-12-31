@@ -610,7 +610,11 @@ textarea.ex-in { height:auto; padding:6px 9px; resize:vertical; line-height:1.4;
 #pub-stage { font-variant-numeric:tabular-nums; }
 #pub-bar { width:100%; height:8px; accent-color:var(--accent); }
 #pub-made { font-weight:600; font-size:14px; }
-#pub-made-at { user-select:text; -webkit-user-select:text; }
+#pub-facts { display:grid; grid-template-columns:max-content minmax(0,1fr) max-content; gap:8px 12px; align-items:center; margin:0; border-top:1px solid var(--line); padding-top:12px; }
+#pub-facts dt { color:var(--muted); text-align:right; }
+#pub-facts dd { margin:0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; user-select:text; -webkit-user-select:text; }
+#pub-mb { color:var(--muted); }
+#pub-again { margin-right:auto; }
 
 /* ---- the context menu (#59): a modal <dialog> with a clear backdrop ---- */
 #menu { position:fixed; inset:auto; margin:0; padding:5px; border:1px solid var(--btn-border); border-radius:9px;

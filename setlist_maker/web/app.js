@@ -19,7 +19,7 @@ import { during } from "./activity.js";
 import { load, settle } from "./main.js";
 import { artDialog, uploadCover, uploadTrackArt } from "./artwork.js";
 import { exporting } from "./export.js";
-import { publishing } from "./publish.js";
+import { publishing, syncPublish } from "./publish.js";
 import { leaveHome, refresh } from "./home.js";
 
 const tauri = window.__TAURI__;
@@ -57,6 +57,7 @@ export function syncRunControls() {
     }).catch(() => {});
   }
   genBtn.hidden = !(app && S.summaryAvailable && !S.liveMode);
+  syncPublish();
   for (const id of ["copy-page", "save-page"]) document.getElementById(id).hidden = !app || S.liveMode;
 }
 

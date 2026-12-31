@@ -1537,7 +1537,29 @@ fn a_set_is_published_to_its_folder() {
     assert_eq!(sent, fs::read(f.path("set.mp3")).unwrap());
     assert_eq!(s3.bucket().acl, [true, false]);
     assert!(s3.bucket().uploads.is_empty());
-    assert_eq!(f.ask("/api/publish")["published"]["address"], address);
+    // What a website's form asks for, there again whenever it's wanted.
+    assert_eq!(f.tracklist()["published"], true);
+    let again = f.ask("/api/publish");
+    let was = &again["published"];
+    assert_eq!(was["address"], address);
+    assert_eq!(was["size"], sent.len());
+    assert!(was["seconds"].as_f64().unwrap() > 0.0, "{was}");
+    assert_eq!(was["seconds"], done["seconds"]);
+    assert_eq!(again["file"]["newer"], false);
+    // One noted before lengths were gets it from the MP3, while that's still the same file.
+    let note = f.path("set_published.json");
+    let mut old: Value = serde_json::from_slice(&fs::read(&note).unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("seconds");
+    fs::write(&note, old.to_string()).unwrap();
+    assert_eq!(
+        f.ask("/api/publish")["published"]["seconds"],
+        done["seconds"]
+    );
+    old["at"] = json!(1);
+    fs::write(&note, old.to_string()).unwrap();
+    let changed = f.ask("/api/publish");
+    assert_eq!(changed["published"].get("seconds"), None);
+    assert_eq!(changed["file"]["newer"], true);
     // The home screen knows, once the set has been exported.
     let kept = fs::read_to_string(f.path("config/config.json")).unwrap();
     assert!(

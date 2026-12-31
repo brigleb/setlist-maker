@@ -23,12 +23,16 @@ let info = null;       // what /api/publish says about the open set
 let named = null;      // what it says about the name typed; null while asking
 let starting = false;
 let poll = null, chip = null;
-let address = "";      // of the one just published
 export let publishing = false;
 
 const post = (path, body) => send(path, body).catch(() => ({ ok: false, error: "the editor did not answer" }));
 const get = path => fetch(path).then(r => r.json()).catch(() => ({ ok: false, error: "the editor did not answer" }));
 const megabytes = bytes => (bytes < 9.95e6 ? (bytes / 1e6).toFixed(1) : Math.round(bytes / 1e6)) + " MB";
+// HH:MM:SS, which is also how a podcast feed says it.
+const clock = seconds => {
+  const s = Math.round(seconds || 0);
+  return s ? [s / 3600, s / 60 % 60, s % 60].map(n => String(Math.floor(n)).padStart(2, "0")).join(":") : "";
+};
 const day = at => new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 const say = (node, text, kind) => { node.textContent = text; node.classList.toggle("bad", kind === "bad"); node.classList.toggle("good", kind === "good"); };
 
@@ -46,7 +50,16 @@ export async function openPublish() {
   if (!(await settle())) return;
   const j = await get("/api/publish");
   if (!j.ok) { toast("Can't publish: " + j.error, { kind: "error" }); return; }
+  info = j;
+  if (j.published) { showPublished(j.published); dlg.showModal(); $("pub-close").focus(); return; }
+  openForm();
+}
+
+// The upload itself: straight away the first time, and from Upload again… after that.
+async function openForm() {
+  const j = info;
   if (!j.file) {
+    dlg.close();
     const go = await ask({
       title: "This set has no MP3 yet",
       body: "Export makes the finished MP3, with its cover, details and chapters. Then it can be published.",
@@ -55,8 +68,7 @@ export async function openPublish() {
     if (go) openExport();
     return;
   }
-  if (!j.to) { openPublishSettings(openPublish); return; }
-  info = j;
+  if (!j.to) { dlg.close(); openPublishSettings(openPublish); return; }
   nameEl.value = info.file.name;
   replaceEl.checked = false;
   $("pub-checks").replaceChildren(...info.file.checks.map(c => {
@@ -68,12 +80,30 @@ export async function openPublish() {
   $("pub-was").hidden = !info.published;
   if (info.published) $("pub-was").textContent = "Published on " + day(info.published.at) + " as " + info.published.name;
   $("pub-to").textContent = [info.to.bucket, ...info.to.folder.split("/")].filter(Boolean).join(" / ");
-  const s = Math.round(info.file.seconds || 0);
-  $("pub-size").textContent = megabytes(info.file.size) + (s ? ", " + Math.floor(s / 3600) + ":" + String(Math.floor(s / 60) % 60).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0") : "");
+  $("pub-size").textContent = [megabytes(info.file.size), clock(info.file.seconds)].filter(Boolean).join(", ");
   show(form);
   checkName();
-  dlg.showModal();
+  if (!dlg.open) dlg.showModal();
   nameEl.focus();
+}
+
+// What was published, with each thing a website's form asks for ready to copy.
+function showPublished(was) {
+  $("pub-made").textContent = was.name + " is published";
+  $("pub-when").textContent = was.at ? "Uploaded " + day(was.at) : "";
+  $("pub-made-at").textContent = was.address;
+  $("pub-bytes").textContent = was.size;
+  $("pub-mb").textContent = "(" + megabytes(was.size) + ")";
+  $("pub-length").textContent = clock(was.seconds) || "Not known";
+  $("pub-copy-length").hidden = !clock(was.seconds);
+  $("pub-private").hidden = true;
+  const file = was.at && info && info.file;
+  const stale = !file ? "" : file.newer ? "The MP3 on this Mac is newer than the one that's published."
+    : file.checks.some(c => c.changed) ? "The tracklist has changed since this was published." : "";
+  $("pub-stale").textContent = stale;
+  $("pub-stale").hidden = !stale;
+  $("pub-again").hidden = !was.at;
+  show(done);
 }
 
 function sync() {
@@ -170,25 +200,33 @@ async function tick() {
     if (dlg.open) { show(form); checkName(); keepFocus(dlg, nameEl); }
     return;
   }
-  address = job.address;
+  // Asked, not assumed: another set may have been opened while it uploaded.
+  get("/api/publish").then(j => { S.published = !!j.published; syncPublish(); });
   const shut = job.public === true ? "" : job.public === false
     ? "It's uploaded, but that address doesn't open for everyone. The bucket's own permissions decide that."
     : "It's uploaded, but Hindsight couldn't check that its address opens.";
   if (!dlg.open) { toast(shut || "Published " + job.name, shut ? { kind: "error" } : undefined); return; }
-  $("pub-made").textContent = job.name + " is published";
-  $("pub-made-at").textContent = address;
+  showPublished(job);
   $("pub-private").textContent = shut;
   $("pub-private").hidden = !shut;
-  show(done);
   $("pub-copy").focus();
 }
 
 $("pub-stop").onclick = () => { $("pub-stop").disabled = true; post("/api/publish/cancel"); };
-$("pub-copy").onclick = async () => {
-  if (await copyText(address)) { toast("Address copied"); return; }
-  getSelection().selectAllChildren($("pub-made-at"));
-  toast("Press ⌘C to copy the address");
-};
+for (const [button, from, what] of [["pub-copy", "pub-made-at", "Address"], ["pub-copy-size", "pub-bytes", "File size"], ["pub-copy-length", "pub-length", "Duration"]]) {
+  $(button).onclick = async () => {
+    if (await copyText($(from).textContent)) { toast(what + " copied"); return; }
+    getSelection().selectAllChildren($(from));
+    toast("Press ⌘C to copy it");
+  };
+}
+$("pub-again").onclick = () => openForm();
+
+// The toolbar's button says which it is: something to do, or something to look up.
+export function syncPublish() {
+  $("publish").textContent = S.published ? "Published…" : "Publish…";
+  $("publish").title = S.published ? "The published MP3's address, size and duration, and uploading it again" : "Upload the finished MP3 to your Amazon S3 folder";
+}
 
 // ---- the set as Markdown, for the user's website (crates/editor/src/page.rs) ----
 

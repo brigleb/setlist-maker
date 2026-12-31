@@ -172,7 +172,10 @@ pub struct Published {
     pub at: u64,
     pub address: String,
     pub name: String,
+    /// In bytes, as a podcast feed wants it.
     pub size: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<f64>,
 }
 
 pub fn published_path_for(tracklist_path: &Path) -> PathBuf {

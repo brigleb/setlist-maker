@@ -126,9 +126,11 @@ impl Editor {
             .collect();
         let mut all = vec![match file.chapters.len() {
             0 => check(false, "There are no chapters in the MP3"),
-            _ if file.chapters != now => {
-                check(false, "The tracklist has changed since this MP3 was made")
-            }
+            _ if file.chapters != now => json!({
+                "good": false,
+                "changed": true,
+                "says": "The tracklist has changed since this MP3 was made",
+            }),
             1 => check(true, "1 chapter, the same as the tracklist"),
             n => check(true, format!("{n} chapters, the same as the tracklist")),
         }];
@@ -197,10 +199,7 @@ impl Editor {
 
     /// What the sheet opens with. `?name=` asks about that name in the bucket instead.
     pub(crate) fn publish_info(&self, req: &Request) -> Reply {
-        let mp3 = match self.finished_mp3() {
-            Ok(mp3) => mp3,
-            Err(refused) => return refused,
-        };
+        let mp3 = self.finished_mp3();
         let to = Destination::load(&self.config.config_dir);
         if let Some(name) = req.param("name") {
             let name = match target(Path::new(""), &name) {
@@ -228,11 +227,29 @@ impl Editor {
             Phase::Editing(set) => (set.tracklist.clone(), set.tracklist_path.clone()),
             _ => return Reply::error(409, "no set is open"),
         };
+        let mut was = published(&tracklist_path);
+        let mp3 = match mp3 {
+            Ok(mp3) => mp3,
+            // What was published can be looked up without the recording.
+            Err(_) if was.is_some() => None,
+            Err(refused) => return refused,
+        };
+        let seconds = mp3.as_deref().and_then(length);
+        let on_disk = mp3.as_deref().and_then(|m| m.metadata().ok());
+        let mut newer = false;
+        if let (Some(was), Some(here)) = (&mut was, &on_disk) {
+            newer = here.modified().is_ok_and(|t| millis(t) > was.at);
+            // One published before its length was noted, if this is still that file.
+            if was.seconds.is_none() && !newer && here.len() == was.size {
+                was.seconds = seconds;
+            }
+        }
         let file = mp3.map(|mp3| {
             json!({
                 "name": mp3.file_stem().unwrap_or_default().to_string_lossy(),
-                "size": mp3.metadata().map_or(0, |m| m.len()),
-                "seconds": length(&mp3),
+                "size": on_disk.as_ref().map_or(0, |m| m.len()),
+                "seconds": seconds,
+                "newer": newer,
                 "checks": self.checks(&mp3, &tracklist, &tracklist_path),
             })
         });
@@ -240,7 +257,7 @@ impl Editor {
             "ok": true,
             "file": file,
             "to": to.map(|d| json!({"bucket": d.bucket, "folder": d.folder})),
-            "published": published(&tracklist_path),
+            "published": was,
         }))
     }
 
@@ -275,6 +292,7 @@ impl Editor {
                 "state": "done",
                 "name": what.name,
                 "size": what.size,
+                "seconds": what.seconds,
                 "address": what.address,
                 "public": public,
             }),
@@ -372,6 +390,7 @@ impl Editor {
             address: self.address(&order.to, &order.name),
             name: order.name.clone(),
             size: order.size,
+            seconds: length(&order.from),
         };
         if let Err(e) = keep_published(&order.tracklist_path, &what) {
             log::warn!("can't note that the set was published: {e}");

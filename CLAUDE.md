@@ -808,7 +808,8 @@ CLI application with the following modules:
   folder, there's no call that deletes a file, and an upload that wasn't told to replace carries
   `If-None-Match: *`, so S3 refuses whatever the page showed. An upload cut off by quitting is
   noted in `config.json` and dropped by the next one. `hindsight serve --s3 URL` publishes to a
-  stand-in, and `serve` never touches the Keychain. The repo is public: no real bucket in it.
+  stand-in. Once a set is published, Publish opens on what was: the address, bytes and HH:MM:SS
+  a website's form asks for, from `<set>_published.json`. `serve` never touches the Keychain. The repo is public: no real bucket in it.
 - **Rendering is Preact** (#53): vendored Preact 10 and htm (tagged templates, so no JSX and no
   build). See `web/LICENSES.md` for versions and hashes; an import map in the page resolves the
   bare `"preact"` the hooks file imports, and the page's own modules go through `ui.js` only.

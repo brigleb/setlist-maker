@@ -27,6 +27,7 @@ export let revision = null;
 export async function load() {
   const data = await (await fetch("/api/tracklist")).json();
   S.app = data.open !== undefined;
+  S.published = !!data.published;
   if (data.open === false) {
     setLive(false);
     S.tracks = [];

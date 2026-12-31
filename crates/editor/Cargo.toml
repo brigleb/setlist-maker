@@ -1,6 +1,6 @@
 [package]
 name = "hindsight-editor"
-version = "0.1.9"
+version = "0.1.10"
 description = "Hindsight's editor backend: the page's routes, the open set, live runs"
 edition.workspace = true
 rust-version.workspace = true
