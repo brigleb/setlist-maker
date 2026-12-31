@@ -24,7 +24,7 @@ use super::progress::{Ended, load_progress};
 use super::publish::{published, published_path_for};
 use super::store::{AUDIO_EXTENSIONS, load_tracklist};
 use super::uploads::{cover_path_for, normalize_image};
-use super::versions::{self, Kind, millis, versions_path_for};
+use super::versions::{self, Contents, Kind, millis, versions_path_for};
 use crate::audio::stated_seconds;
 use crate::run::SetPaths;
 
@@ -42,6 +42,8 @@ pub const THUMB_EDGE: u32 = 360;
 /// day, with no break of half a day between them: the next night's is another show.
 const ONE_SHOW: u64 = 24 * 60 * 60 * 1000;
 const BREAK: u64 = ONE_SHOW / 2;
+/// An edit's version is what the set said for at least this long after it.
+const HELD: u64 = 5 * 60 * 1000;
 
 const FOLDERS: &str = "set_folders";
 const HIDDEN: &str = "hidden_sets";
@@ -106,6 +108,10 @@ pub struct SetEntry {
     pub hidden: bool,
     /// The recordings this show is in, in order, when that's more than one.
     pub parts: Vec<Part>,
+    /// For a finished set, the recordings it was made from, which aren't listed themselves.
+    pub made_from: Vec<Part>,
+    /// What changed since its MP3 was made, in words, when that's known.
+    pub changes: Option<String>,
     /// When its recording started and ended, going by the file.
     #[serde(skip)]
     span: (u64, u64),
@@ -122,6 +128,8 @@ struct Read {
     finished: bool,
     exported_at: u64,
     published_at: u64,
+    /// What's different from what its MP3 was made from, when that's known: "" is nothing.
+    changes: Option<String>,
 }
 
 type Stamp = Vec<(u64, u64)>;
@@ -349,21 +357,53 @@ fn shows(entries: Vec<SetEntry>) -> Vec<SetEntry> {
         show.push(e);
     }
     all.extend(joined(show));
-    all
+    made_into_sets(all)
 }
 
-fn joined(show: Vec<SetEntry>) -> Option<SetEntry> {
-    if show.len() < 2 {
-        return show.into_iter().next();
+/// Leaves out the recordings a set has been made from: it lists them itself.
+fn made_into_sets(entries: Vec<SetEntry>) -> Vec<SetEntry> {
+    let raw = |e: &SetEntry| !e.dated && matches!(e.stage, Stage::New | Stage::Recording);
+    let (raw, mut sets): (Vec<SetEntry>, Vec<SetEntry>) = entries.into_iter().partition(raw);
+    let mut left = Vec::new();
+    for show in raw {
+        // Another recording of the same day is told apart by its length, when both are known: a
+        // set is its recordings with the ends cut off.
+        let whole = |set: &SetEntry| match (set.seconds, show.seconds) {
+            (Some(set), Some(all)) => set <= all + 60.0 && set >= all / 2.0,
+            // One recording that might be something else stays in sight.
+            _ => !show.parts.is_empty(),
+        };
+        let ended = show.span.1;
+        let made = sets
+            .iter_mut()
+            .filter(|s| s.dated && !s.hidden && s.made_from.is_empty())
+            .filter(|s| s.date == show.date && s.span.1 >= ended && whole(s))
+            .max_by_key(|s| !s.tracks.is_empty());
+        match made {
+            Some(set) if show.parts.is_empty() => set.made_from = vec![part(&show)],
+            Some(set) => set.made_from = show.parts,
+            None => left.push(show),
+        }
     }
-    let part = |e: &SetEntry| Part {
+    sets.extend(left);
+    sets
+}
+
+fn part(e: &SetEntry) -> Part {
+    Part {
         path: e.path.clone(),
         name: e.name.clone(),
         started: e.span.0,
         seconds: e.seconds,
         bytes: e.bytes,
         cloud: e.cloud,
-    };
+    }
+}
+
+fn joined(show: Vec<SetEntry>) -> Option<SetEntry> {
+    if show.len() < 2 {
+        return show.into_iter().next();
+    }
     let first = show[0].clone();
     Some(SetEntry {
         title: local_time(first.span.0).format("%B %-d, %Y").to_string(),
@@ -375,6 +415,11 @@ fn joined(show: Vec<SetEntry>) -> Option<SetEntry> {
         bytes: show.iter().map(|e| e.bytes).sum(),
         cloud: show.iter().any(|e| e.cloud),
         parts: show.iter().map(part).collect(),
+        // When the last of them ended.
+        span: (
+            first.span.0,
+            show.iter().map(|e| e.span.1).max().unwrap_or(0),
+        ),
         ..first
     })
 }
@@ -440,7 +485,14 @@ impl Library {
             (None, None) => return None,
         };
         let paths = source.map(|s| SetPaths::new(&s.path, None));
-        let read = self.read(&path, tracklist.is_some(), source, paths.as_ref());
+        let read = self.read(
+            config_dir,
+            &path,
+            tracklist.is_some(),
+            source,
+            paths.as_ref(),
+            made_at,
+        );
         if tracklist.is_none() && !read.probed && source.is_none_or(|s| s.bytes < SMALLEST) {
             return None;
         }
@@ -448,7 +500,9 @@ impl Library {
         let stage = match &tracklist {
             Some(_) if read.partial => Stage::Partial,
             Some(_) if exported_at == 0 => Stage::Review,
-            Some(t) if t.at > exported_at + SLACK => Stage::Changed,
+            Some(t) if t.at > exported_at + SLACK && read.changes.as_deref() != Some("") => {
+                Stage::Changed
+            }
             Some(_) if read.published_at >= exported_at => Stage::Published,
             Some(_) => Stage::Exported,
             None if read.probed => Stage::Started,
@@ -501,6 +555,10 @@ impl Library {
             audio: source.map(|s| s.path.clone()).filter(|a| *a != path),
             hidden: false,
             parts: Vec::new(),
+            made_from: Vec::new(),
+            changes: read
+                .changes
+                .filter(|c| stage == Stage::Changed && !c.is_empty()),
             span,
             path,
         };
@@ -509,15 +567,20 @@ impl Library {
 
     fn read(
         &self,
+        config_dir: &Path,
         path: &Path,
         has_tracklist: bool,
         source: Option<&Found>,
         paths: Option<&SetPaths>,
+        made_at: u64,
     ) -> Read {
         let progress = paths.map(|p| p.progress.clone());
         let versions = versions_path_for(path);
         let uploaded = published_path_for(path);
+        let (cover, episode) = (cover_path_for(path), episode_path_for(path));
         let files = [
+            Some(&*cover),
+            Some(&*episode),
             Some(path),
             progress.as_deref(),
             Some(&versions),
@@ -529,6 +592,7 @@ impl Library {
             .chain(source.map(|s| s.path.as_path()))
             // One still in iCloud is a different answer from the same one downloaded.
             .map(|p| local(p).map_or((0, 0), |m| (modified(&m), m.len())))
+            .chain([(made_at, 0)])
             .collect();
         if let Some((was, read)) = lock(&self.read).get(path)
             && *was == stamp
@@ -545,7 +609,8 @@ impl Library {
             read.partial = saved.ended.is_some_and(|e| e != Ended::Converged);
         }
         if has_tracklist && local(path).is_some() {
-            if let Ok(parsed) = load_tracklist(path) {
+            let parsed = load_tracklist(path);
+            if let Ok(parsed) = &parsed {
                 read.tracks = parsed
                     .tracklist
                     .tracks
@@ -557,13 +622,26 @@ impl Library {
                 read.published_at = published(path).map_or(0, |p| p.at);
             }
             if local(&versions).is_some() {
-                read.exported_at = versions::load(path)
-                    .unwrap_or_default()
-                    .iter()
-                    .filter(|v| v.kind == Kind::Exported)
-                    .map(|v| v.at)
-                    .max()
-                    .unwrap_or(0);
+                let all = versions::load(path).unwrap_or_default();
+                let exported = all.iter().filter(|v| v.kind == Kind::Exported);
+                read.exported_at = exported.map(|v| v.at).max().unwrap_or(0);
+                let at = made_at.max(read.exported_at);
+                let of = all.iter().rfind(|v| v.at <= at + SLACK);
+                // An MP3 from before exports were marked was made from the edit just before it.
+                let of = of.filter(|v| v.kind == Kind::Exported || at < v.at + HELD);
+                let here = |p: &Path| !p.exists() || local(p).is_some();
+                if let (Some(of), Ok(parsed)) = (of, &parsed)
+                    && at > 0
+                    && here(&cover)
+                    && here(&episode)
+                {
+                    let tags = episode_tags_in(config_dir, path);
+                    let now = Contents::seen(&parsed.tracklist, &tags, path);
+                    let said = versions::describe(&of.contents, &now);
+                    // Only a marked export is sure enough to say that nothing has.
+                    let sure = !said.is_empty() || of.kind == Kind::Exported;
+                    read.changes = sure.then_some(said);
+                }
             }
         }
         if !has_tracklist && let Some(mp3) = source.filter(|s| is_mp3(&s.path) && !s.cloud) {
@@ -747,6 +825,38 @@ mod tests {
     }
 
     #[test]
+    fn what_changed_since_the_mp3_is_said_and_saving_the_same_again_isnt_a_change() {
+        let f = Folder::new();
+        f.audio("a.wav", 20_000_000, 3);
+        f.audio("a.mp3", 9_000, 0);
+        f.age("a.mp3", DAY);
+        let md = f.sets().join("a_tracklist.md");
+        f.tracklist("a_tracklist.md");
+        let keep = |ago: u64, kind| {
+            let set = load_tracklist(&md).unwrap().tracklist;
+            let tags = episode_tags_in(&f.config(), &md);
+            versions::keep(&md, f.now - ago, kind, Contents::of(&set, &tags, &md)).unwrap();
+        };
+        let a = || f.scan().remove(0);
+        assert_eq!(
+            (a().stage, a().changes),
+            (Stage::Changed, None),
+            "not known"
+        );
+        // An edit two minutes before the MP3 can say what changed, not that nothing did.
+        keep(DAY + 120_000, Kind::Edited);
+        assert_eq!((a().stage, a().changes), (Stage::Changed, None));
+        keep(DAY, Kind::Exported);
+        assert_eq!(a().stage, Stage::Exported);
+        let mut set = load_tracklist(&md).unwrap().tracklist;
+        set.summary = Some("Warm and slow.".into());
+        save_tracklist(&set, &md, None).unwrap();
+        let now = a();
+        assert_eq!(now.stage, Stage::Changed);
+        assert_eq!(now.changes.as_deref(), Some("Added the description"));
+    }
+
+    #[test]
     fn folders_and_hidden_sets_are_remembered_beside_the_other_settings() {
         let f = Folder::new();
         super::super::episode::remember_artist_in(&f.config(), "DJ");
@@ -860,6 +970,22 @@ mod tests {
                 .filter(|s| s.name != "TASCAM_0167")
                 .all(|s| s.parts.is_empty())
         );
+
+        // Joined, trimmed and named, they're that set's, and only listed with it.
+        at("Exports/2026-12-24.mp3", 40);
+        fs::rename(
+            f.sets().join("Exports/2026-12-24.mp3"),
+            f.sets().join(format!("Exports/{}-Keys.mp3", show.date)),
+        )
+        .unwrap();
+        let all = f.scan();
+        let set = all.iter().find(|s| s.venue == "Keys").unwrap();
+        assert_eq!(set.made_from, show.parts);
+        assert!(!all.iter().any(|s| s.name == "TASCAM_0167"));
+        // One from before they were recorded isn't.
+        f.age(&format!("Exports/{}-Keys.mp3", show.date), 53 * HOUR);
+        assert!(f.scan().iter().any(|s| s.name == "TASCAM_0167"));
+        fs::remove_file(&set.path).unwrap();
 
         // One being identified, or left out, stands by itself.
         set_hidden(&f.config(), &f.sets().join("TASCAM_0168.wav"), true).unwrap();

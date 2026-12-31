@@ -1160,7 +1160,7 @@ fn an_earlier_version_can_be_looked_at_and_gone_back_to() {
     assert_eq!(v["versions"].as_array().unwrap().len(), 1);
     assert_eq!(
         v["now"]["changes"],
-        "Renamed 1 track, changed the description, changed the title, artist or date"
+        "Renamed 1 track, added the description, changed the title, artist or date"
     );
     let at = v["versions"][0]["at"].clone();
     let one = f.get(&format!("/api/versions?at={at}")).body_json();

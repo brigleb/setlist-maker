@@ -675,7 +675,7 @@ textarea.ex-in { height:auto; padding:6px 9px; resize:vertical; line-height:1.4;
 .job-state progress { appearance:none; display:block; width:100%; height:5px; margin-top:6px; border:none; border-radius:3px; overflow:hidden; background:var(--line); }
 .job-state progress::-webkit-progress-bar { background:var(--line); }
 .job-state progress::-webkit-progress-value { background:var(--accent); }
-.job-do { display:flex; align-items:center; justify-content:flex-end; gap:8px; width:150px; flex:none; }
+.job-do { display:flex; align-items:center; justify-content:flex-end; gap:8px; width:170px; flex:none; }
 .job-do .xbtn { border-color:transparent; background:none; font-size:13px; }
 .cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(148px, 1fr)); gap:20px 18px; }
 .card { min-width:0; }
@@ -685,6 +685,8 @@ textarea.ex-in { height:auto; padding:6px 9px; resize:vertical; line-height:1.4;
 .card b { font-weight:600; }
 .card span { color:var(--muted); font-variant-numeric:tabular-nums; }
 .card .tbtn { margin-top:6px; }
+.made-from { display:block; padding:0; border:none; background:none; color:var(--muted); font:inherit; text-align:left; text-decoration:underline; text-decoration-color:var(--line); text-underline-offset:3px; cursor:pointer; }
+.made-from:hover { color:var(--text); }
 .drop-box { text-align:center; max-width:440px; margin:9vh auto 0; padding:40px 36px; border:2px dashed var(--btn-border); border-radius:18px; }
 .drop-box > .ic { font-size:44px; color:var(--accent); }
 .drop-box p { color:var(--muted); line-height:1.5; }

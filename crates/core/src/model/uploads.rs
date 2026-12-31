@@ -149,15 +149,20 @@ pub fn store_upload(artwork_dir: &Path, data: &[u8]) -> Result<String, UploadErr
     )?)
 }
 
+/// An image's `upload:` reference, whether or not it's stored.
+pub fn image_ref(stored: &[u8]) -> String {
+    let name = crate::sha256_hex(stored);
+    format!("{UPLOAD_PREFIX}{}.jpg", &name[..24])
+}
+
 /// Stores an image as it is, unless it's there already; returns its `upload:` reference.
 pub fn keep_image(artwork_dir: &Path, stored: &[u8]) -> io::Result<String> {
-    let name = crate::sha256_hex(stored);
-    let name = &name[..24];
-    let path = artwork_dir.join(format!("{name}.jpg"));
+    let reference = image_ref(stored);
+    let path = artwork_dir.join(&reference[UPLOAD_PREFIX.len()..]);
     if !path.exists() {
         atomic_write(&path, stored)?;
     }
-    Ok(format!("{UPLOAD_PREFIX}{name}.jpg"))
+    Ok(reference)
 }
 
 /// Makes an uploaded image the set's episode cover, or removes it (`None`).

@@ -10,6 +10,7 @@ import { ask, sheet } from "./dialog.js";
 import { html, Icon, render } from "./ui.js";
 import { done, endRunChoice, openPath, post } from "./app.js";
 import { load } from "./main.js";
+import { openExport } from "./export.js";
 import { openPublishSettings } from "./publish.js";
 
 const root = document.getElementById("home");
@@ -74,8 +75,6 @@ window.addEventListener("focus", () => { if (S.atHome) refresh(); });
 
 const key = venue => venue.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 const isLive = s => !!data.live && (data.live.tracklist === s.path || [s.path, s.audio, ...s.parts.map(p => p.path)].includes(data.live.audio));
-// The set already made from a night's recordings: one named for that day.
-const madeFrom = s => s.parts.length ? data.sets.find(o => o.dated && o.date === s.date) : null;
 const WAITING = ["new", "started", "partial", "review", "changed"];
 const VIEWS = {
   all: { label: "All sets", icon: "grid", has: () => true },
@@ -86,7 +85,7 @@ const VIEWS = {
 };
 const NEEDS = {
   new: "Not identified yet", started: "Stopped partway", partial: "Stopped before the end",
-  review: "Ready to review", changed: "Changed since its MP3 was made",
+  review: "Ready to review", changed: "Needs exporting again",
   exported: "Exported", published: "Published", recording: "No tracklist",
 };
 
@@ -96,6 +95,7 @@ const length = s => {
   return m < 60 ? m + " min" : Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0");
 };
 const size = b => (b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.round(b / 1e6) + " MB");
+const recordings = n => n + (n === 1 ? " recording" : " recordings");
 const count = n => n + (n === 1 ? " track" : " tracks");
 const day = s => new Date(s.date + "T12:00:00");
 const clock = ms => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -117,16 +117,15 @@ function venues(sets) {
 
 // ---- what can be done with one ----
 
-// A show its recorder split into files: what they are, and what to do about it.
+// A show its recorder split into files, or the ones a set was made from: what they are, and
+// what to do about them.
 async function openParts(s) {
-  const made = madeFrom(s);
+  const made = s.made_from.length > 0, parts = made ? s.made_from : s.parts;
   let picked = null;
   const body = el("div");
-  body.append(el("p", null, made
-    ? "They look like the recordings " + made.name + " was made from."
-    : "Hindsight can't join recordings yet. Join them in your audio editor and save the result in the same folder, named like " + s.date + "-Place, and it'll be here to identify."));
+  if (!made) body.append(el("p", null, "Hindsight can't join recordings yet. Join them in your audio editor and save the result in the same folder, named like " + s.date + "-Place, and it'll be here to identify."));
   const list = el("ul", "parts");
-  for (const p of s.parts) {
+  for (const p of parts) {
     const row = el("li");
     const words = el("div");
     words.append(el("b", null, p.name), el("span", null, [clock(p.started), length(p.seconds) || size(p.bytes), p.cloud && "in iCloud"].filter(Boolean).join(", ")));
@@ -138,13 +137,12 @@ async function openParts(s) {
     list.append(row);
   }
   body.append(list);
-  const go = await ask({
-    title: s.title + " is in " + s.parts.length + " recordings",
+  await ask({
+    title: s.title + (made ? " was made from " : " is in ") + recordings(parts.length),
     body,
-    buttons: [{ label: "Close", value: null, primary: !made }, ...(made ? [{ label: "Open the set", value: "set", primary: true }] : [])],
+    buttons: [{ label: "Close", value: null, primary: true }],
   });
-  if (picked) open({ ...picked, title: picked.name, stage: "new", parts: [] });
-  else if (go) open(made);
+  if (picked) open({ ...picked, title: picked.name, stage: "new", parts: [], made_from: [] });
 }
 
 async function open(s) {
@@ -162,6 +160,11 @@ async function open(s) {
     if (!ok) return;
   }
   openPath(s.path);
+}
+
+async function exportAgain(s) {
+  await openPath(s.path);
+  if (!S.atHome && !S.liveMode) openExport();
 }
 
 async function send(path, body) {
@@ -239,24 +242,29 @@ function Art({ s }) {
   </div>`;
 }
 
-const facts = s => [s.venue, s.parts.length ? s.parts.length + " recordings" : "", s.tracks.length ? count(s.tracks.length) : "", length(s.seconds) || size(s.bytes)].filter(Boolean).join(", ");
+const facts = s => [s.venue, s.parts.length ? recordings(s.parts.length) : "", s.tracks.length ? count(s.tracks.length) : "", length(s.seconds) || size(s.bytes)].filter(Boolean).join(", ");
+
+// The way to the recordings behind a finished set.
+const MadeFrom = ({ s }) => s.made_from.length > 0
+  && html`<button class="made-from" type="button" onClick=${() => openParts(s)}>Made from ${recordings(s.made_from.length)}</button>`;
 
 function Job({ s }) {
   const live = isLive(s) ? data.live : null;
   const what = live ? [s.venue, count(live.tracks) + " so far"].filter(Boolean).join(", ") : facts(s);
   return html`<li class="job">
     <${Art} s=${s} />
-    <div class="job-words"><b>${s.title}</b><div class="job-what">${what}</div></div>
+    <div class="job-words"><b>${s.title}</b><div class="job-what">${what}</div><${MadeFrom} s=${s} /></div>
     <div class="job-state">${live
       ? html`${live.paused ? "Paused: Shazam is throttling" : live.done === null ? "Getting ready…" : "Identifying, about " + about(live.seconds_left) + " left"}
           <progress value=${live.done || 0} aria-label="Identified so far"></progress>`
-      : html`${s.parts.length ? (madeFrom(s) ? "Already made into a set" : "Needs joining into one") : NEEDS[s.stage]}${s.cloud && html`<div class="job-what">In iCloud</div>`}`}</div>
+      : html`${s.parts.length ? "Needs joining into one" : NEEDS[s.stage]}${s.cloud && html`<div class="job-what">In iCloud</div>`}${s.changes && html`<div class="job-what">${s.changes}</div>`}`}</div>
     <div class="job-do">
       ${live && html`<button class="tbtn" type="button" onClick=${stopRun}>Stop…</button>`}
       ${!live && s.stage === "new" && html`<button class="xbtn" type="button" title="Not a set: leave it out" aria-label=${"Leave out " + s.title} onClick=${() => hide(s, true)}><${Icon} name="x" /></button>`}
-      <button class=${"tool" + (live || s.parts.length ? "" : " primary")} type="button" onClick=${() => open(s)}>${live ? "Watch"
+      ${!live && s.stage === "changed" && html`<button class="tool" type="button" onClick=${() => open(s)}>Open</button>`}
+      <button class=${"tool" + (live || s.parts.length ? "" : " primary")} type="button" onClick=${() => (!live && s.stage === "changed" ? exportAgain(s) : open(s))}>${live ? "Watch"
         : s.parts.length ? "Recordings…"
-        : s.stage === "new" ? "Identify…" : s.stage === "started" ? "Carry on…" : s.stage === "changed" ? "Open" : "Review"}</button>
+        : s.stage === "new" ? "Identify…" : s.stage === "started" ? "Carry on…" : s.stage === "changed" ? "Export…" : "Review"}</button>
     </div>
   </li>`;
 }
@@ -270,6 +278,7 @@ function Card({ s, words }) {
       <b>${s.title}</b><span>${heard || facts(s)}</span>
       ${s.cloud && html`<span class="card-cloud">In iCloud</span>`}
     </button>
+    <${MadeFrom} s=${s} />
     ${s.hidden && html`<button class="tbtn" type="button" onClick=${() => hide(s, false)}>Put back</button>`}
   </li>`;
 }
@@ -334,7 +343,7 @@ function draw() {
   // A run on a recording from somewhere else is still in progress.
   const live = data.live;
   if (live && !data.sets.some(isLive)) {
-    sets = [{ path: live.audio, name: live.name, title: live.name, venue: "", date: new Date().toLocaleDateString("sv"), stage: "started", tracks: [], parts: [], bytes: 0 }, ...sets];
+    sets = [{ path: live.audio, name: live.name, title: live.name, venue: "", date: new Date().toLocaleDateString("sv"), stage: "started", tracks: [], parts: [], made_from: [], bytes: 0 }, ...sets];
   }
   const places = venues(sets);
   if ((view === "hidden" && !hidden.length) || (view.startsWith("venue:") && !places.some(v => "venue:" + v.key === view))) view = "all";

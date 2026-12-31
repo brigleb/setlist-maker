@@ -787,8 +787,10 @@ CLI application with the following modules:
   click on one asks first.
   - Recordings with no date in their name that start within a day of each other, with no break of
     12 hours, are listed as one show (`library::shows()`, `SetEntry.parts`): the recorder splits a
-    night into files. Hindsight can't join them yet; the page says so, or opens the set that's
-    already dated that day.
+    night into files. Hindsight can't join them yet, and the page says so. Once there's a set
+    from that day, `made_into_sets()` moves them to its `made_from` and they aren't listed.
+  - A set is `Changed` when it says something its MP3 doesn't: it's compared with the version
+    marked `Exported` (`Read.changes`), so saving the same thing again isn't a change.
   - A set's picture is its `_cover.jpg`, else the one in its MP3, else the one on the user's
     website for that date (`crates/core/src/site.rs`, `website` in `config.json`): the sitemap's
     pages, read by their schema.org `startDate` and `image`, looked at once a day and cached in

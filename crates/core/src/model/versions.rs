@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::episode::EpisodeTags;
 use super::fileio::atomic_write;
 use super::track::{Track, Tracklist};
-use super::uploads::{artwork_dir_for, cover_path_for, keep_image, set_stem};
+use super::uploads::{artwork_dir_for, cover_path_for, image_ref, keep_image, set_stem};
 
 /// Past this many, the oldest goes; the ones a run wrote stay.
 const KEEP: usize = 60;
@@ -80,6 +80,17 @@ impl Contents {
                     .map_err(|e| log::warn!("can't keep the episode cover: {e}"))
                     .ok()
             });
+        Contents::with_cover(tracklist, tags, cover)
+    }
+
+    /// The same, writing nothing: for only comparing.
+    pub fn seen(tracklist: &Tracklist, tags: &EpisodeTags, tracklist_path: &Path) -> Contents {
+        let cover = std::fs::read(cover_path_for(tracklist_path)).ok();
+        let cover = cover.filter(|data| !data.is_empty());
+        Contents::with_cover(tracklist, tags, cover.map(|data| image_ref(&data)))
+    }
+
+    fn with_cover(tracklist: &Tracklist, tags: &EpisodeTags, cover: Option<String>) -> Contents {
         Contents {
             tracks: tracklist
                 .tracks
@@ -244,8 +255,11 @@ pub fn describe(old: &Contents, new: &Contents) -> String {
     if old.cover != new.cover || star(old) != star(new) {
         said.push("changed the cover".into());
     }
-    if old.summary != new.summary {
-        said.push("changed the description".into());
+    match (&old.summary, &new.summary) {
+        (None, Some(_)) => said.push("added the description".into()),
+        (Some(_), None) => said.push("removed the description".into()),
+        (was, is) if was != is => said.push("changed the description".into()),
+        _ => {}
     }
     if (&old.title, &old.artist, &old.date) != (&new.title, &new.artist, &new.date) {
         said.push("changed the title, artist or date".into());
@@ -304,7 +318,7 @@ mod tests {
         assert_eq!(gone, 1);
         assert_eq!(
             describe(&old, &new),
-            "Renamed 1 track, moved 1 start, added 1 track, merged 1 track, changed the description"
+            "Renamed 1 track, moved 1 start, added 1 track, merged 1 track, added the description"
         );
         assert_eq!(describe(&old, &old), "");
     }
