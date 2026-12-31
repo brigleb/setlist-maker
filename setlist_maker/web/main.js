@@ -15,6 +15,7 @@ import { leaveHome, refresh as refreshHome, showHome } from "./home.js";
 import "./util.js";
 import "./edits.js";
 import "./export.js";
+import "./publish.js";
 import "./inspector.js";
 import "./issues.js";
 import "./keys.js";

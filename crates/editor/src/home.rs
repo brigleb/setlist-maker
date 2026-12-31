@@ -1,12 +1,14 @@
 //! The home screen: every set in the user's folders, and what's being identified now.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use serde_json::{Map, Value, json};
 
-use hindsight_core::model::library::{self, SetEntry};
+use hindsight_core::model::library::{self, SetEntry, THUMB_EDGE};
 use hindsight_core::model::versions::millis;
+use hindsight_core::site;
 
 use crate::session::Phase;
 use crate::{Editor, Reply, Request};
@@ -26,9 +28,14 @@ fn path_in(body: &Map<String, Value>) -> Result<PathBuf, Reply> {
 }
 
 impl Editor {
-    pub(crate) fn home(&self) -> Reply {
+    pub(crate) fn home(self: &Arc<Self>) -> Reply {
         let dir = &self.config.config_dir;
-        let sets: Vec<SetEntry> = self.library.scan(dir, millis(SystemTime::now()));
+        let site = library::website(dir);
+        if let Some(site) = &site {
+            self.look_at_site(site);
+        }
+        let cover = |date: &str, venue: &str| self.site.cover(site.as_deref()?, date, venue);
+        let sets: Vec<SetEntry> = self.library.scan(dir, millis(SystemTime::now()), &cover);
         let folders: Vec<Value> = library::folders(dir)
             .iter()
             .map(|f| {
@@ -56,13 +63,50 @@ impl Editor {
             }
             _ => None,
         };
-        Reply::ok(json!({"ok": true, "folders": folders, "sets": sets, "live": live}))
+        let site = site.map(
+            |s| json!({"address": s, "shows": self.site.shows(&s), "looking": self.site.looking(), "trouble": self.site.trouble(&s)}),
+        );
+        Reply::ok(json!({"ok": true, "folders": folders, "sets": sets, "live": live, "site": site}))
+    }
+
+    /// Looks for shows' covers on the user's website in the background, when it's time to.
+    fn look_at_site(self: &Arc<Self>, site: &str) {
+        let now = millis(SystemTime::now());
+        if !self.site.due(site, now) {
+            return;
+        }
+        let (editor, site) = (self.clone(), site.to_string());
+        std::thread::spawn(move || {
+            if let Err(why) = editor.site.look(editor.config.artwork.web(), &site, now) {
+                log::warn!("no covers from {site}: {why}");
+            }
+        });
+    }
+
+    /// The user's website, or none.
+    pub(crate) fn set_site(&self, body: &Map<String, Value>) -> Result<Value, Reply> {
+        let typed = body.get("address").and_then(Value::as_str).unwrap_or("");
+        let site = match typed.trim() {
+            "" => String::new(),
+            typed => match site::tidy(typed) {
+                Ok(site) => site,
+                Err(why) => return Ok(json!({"ok": false, "error": why})),
+            },
+        };
+        library::set_website(&self.config.config_dir, &site)
+            .map_err(|e| Reply::error(500, format!("can't remember that: {e}")))?;
+        Ok(json!({"ok": true}))
     }
 
     pub(crate) fn home_art(&self, req: &Request) -> Reply {
-        let thumb = req
-            .param("path")
-            .and_then(|p| self.library.thumb(Path::new(&p)));
+        let thumb = req.param("path").and_then(|p| {
+            let set = Path::new(&p);
+            self.library.thumb(set).or_else(|| {
+                let url = self.library.web_cover(set)?;
+                self.site
+                    .picture(self.config.artwork.web(), &url, THUMB_EDGE)
+            })
+        });
         match thumb {
             // The page's URL changes when the picture might have.
             Some(data) => Reply::bytes(200, "image/jpeg", data)

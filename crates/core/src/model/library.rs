@@ -21,6 +21,7 @@ use super::episode::{
     write_object,
 };
 use super::progress::{Ended, load_progress};
+use super::publish::{published, published_path_for};
 use super::store::{AUDIO_EXTENSIONS, load_tracklist};
 use super::uploads::{cover_path_for, normalize_image};
 use super::versions::{self, Kind, millis, versions_path_for};
@@ -36,10 +37,15 @@ const SMALLEST: u64 = 10_000_000;
 const FRESH: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 /// A tracklist saved this much after its MP3 was made has changed since.
 const SLACK: u64 = 2_000;
-const THUMB_EDGE: u32 = 360;
+pub const THUMB_EDGE: u32 = 360;
+/// A recorder splits one night into files. Recordings are one show when they all start within a
+/// day, with no break of half a day between them: the next night's is another show.
+const ONE_SHOW: u64 = 24 * 60 * 60 * 1000;
+const BREAK: u64 = ONE_SHOW / 2;
 
 const FOLDERS: &str = "set_folders";
 const HIDDEN: &str = "hidden_sets";
+const WEBSITE: &str = "website";
 
 /// What a set needs next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -57,8 +63,22 @@ pub enum Stage {
     Changed,
     /// Its MP3 has everything.
     Exported,
+    /// That MP3 is uploaded.
+    Published,
     /// An older recording with no tracklist.
     Recording,
+}
+
+/// One of the files a recorder split a show into.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Part {
+    pub path: PathBuf,
+    pub name: String,
+    /// When it started, in milliseconds.
+    pub started: u64,
+    pub seconds: Option<f64>,
+    pub bytes: u64,
+    pub cloud: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -84,6 +104,11 @@ pub struct SetEntry {
     /// Changes when its picture might have; `None` when it can't have one.
     pub art: Option<u64>,
     pub hidden: bool,
+    /// The recordings this show is in, in order, when that's more than one.
+    pub parts: Vec<Part>,
+    /// When its recording started and ended, going by the file.
+    #[serde(skip)]
+    span: (u64, u64),
 }
 
 /// What reading a set's files says, kept until one of them changes.
@@ -96,6 +121,7 @@ struct Read {
     /// An MP3 with a picture in it: finished once, whatever became of its tracklist.
     finished: bool,
     exported_at: u64,
+    published_at: u64,
 }
 
 type Stamp = Vec<(u64, u64)>;
@@ -107,7 +133,14 @@ pub struct Library {
     read: Mutex<HashMap<PathBuf, (Stamp, Read)>>,
     thumbs: Mutex<HashMap<PathBuf, (u64, Thumb)>>,
     /// Where the last scan found each set's picture might be.
-    art: Mutex<HashMap<PathBuf, Vec<PathBuf>>>,
+    art: Mutex<HashMap<PathBuf, Pictures>>,
+}
+
+#[derive(Clone, Default)]
+struct Pictures {
+    files: Vec<PathBuf>,
+    /// On the user's website, for a set with none of its own.
+    web: Option<String>,
 }
 
 struct Found {
@@ -251,9 +284,110 @@ pub fn set_hidden(config_dir: &Path, set: &Path, hidden: bool) -> io::Result<()>
     change(config_dir, HIDDEN, set, hidden)
 }
 
+/// The user's website, where past shows' covers are.
+pub fn website(config_dir: &Path) -> Option<String> {
+    let config = read_object(&config_path_in(config_dir));
+    let site = config.get(WEBSITE)?.as_str()?;
+    Some(site.to_string()).filter(|s| !s.is_empty())
+}
+
+pub fn set_website(config_dir: &Path, site: &str) -> io::Result<()> {
+    let path = config_path_in(config_dir);
+    let mut config = read_object(&path);
+    config.insert(WEBSITE.into(), site.into());
+    write_object(&path, &config)
+}
+
+fn local_time(ms: u64) -> chrono::DateTime<chrono::Local> {
+    (std::time::UNIX_EPOCH + Duration::from_millis(ms)).into()
+}
+
+/// The picture in an MP3's tag: its front cover, else its first. Read here because the `id3`
+/// crate is built without its own picture decoding, which gives them as bytes.
+fn picture_in(tag: &id3::Tag) -> Option<Vec<u8>> {
+    let pictures = tag.frames().filter(|f| f.id() == "APIC").filter_map(|f| {
+        let data = &f.content().to_unknown().ok()?.data;
+        let (encoding, rest) = data.split_first()?;
+        let mime = rest.iter().position(|b| *b == 0)?;
+        let (kind, rest) = rest.get(mime + 1..)?.split_first()?;
+        // Its description ends with a zero, two of them in UTF-16.
+        let picture = match encoding {
+            1 | 2 => {
+                let end = rest.as_chunks::<2>().0.iter().position(|p| *p == [0, 0])?;
+                rest.get(end * 2 + 2..)?
+            }
+            _ => rest.get(rest.iter().position(|b| *b == 0)? + 1..)?,
+        };
+        Some((*kind == 3, picture.to_vec()))
+    });
+    let all: Vec<(bool, Vec<u8>)> = pictures.collect();
+    let front = all.iter().position(|(front, _)| *front).unwrap_or(0);
+    all.into_iter().nth(front).map(|(_, data)| data)
+}
+
+/// Puts the recordings of one night together, as the one show they are.
+fn shows(entries: Vec<SetEntry>) -> Vec<SetEntry> {
+    // A file with a date in its name was named by someone, so it's a set by itself.
+    let (mut raw, mut all): (Vec<SetEntry>, Vec<SetEntry>) = entries
+        .into_iter()
+        .partition(|e| !e.dated && matches!(e.stage, Stage::New | Stage::Recording));
+    raw.sort_by(|a, b| {
+        let key = |e: &SetEntry| (e.path.parent().map(Path::to_path_buf), e.hidden, e.span);
+        key(a).cmp(&key(b)).then_with(|| a.name.cmp(&b.name))
+    });
+    let mut show: Vec<SetEntry> = Vec::new();
+    for e in raw {
+        let same = show.first().zip(show.last()).is_some_and(|(first, last)| {
+            first.path.parent() == e.path.parent()
+                && first.hidden == e.hidden
+                && e.span.0 - first.span.0 < ONE_SHOW
+                && e.span.0.saturating_sub(last.span.1) < BREAK
+        });
+        if !same {
+            all.extend(joined(std::mem::take(&mut show)));
+        }
+        show.push(e);
+    }
+    all.extend(joined(show));
+    all
+}
+
+fn joined(show: Vec<SetEntry>) -> Option<SetEntry> {
+    if show.len() < 2 {
+        return show.into_iter().next();
+    }
+    let part = |e: &SetEntry| Part {
+        path: e.path.clone(),
+        name: e.name.clone(),
+        started: e.span.0,
+        seconds: e.seconds,
+        bytes: e.bytes,
+        cloud: e.cloud,
+    };
+    let first = show[0].clone();
+    Some(SetEntry {
+        title: local_time(first.span.0).format("%B %-d, %Y").to_string(),
+        stage: match show.iter().any(|e| e.stage == Stage::New) {
+            true => Stage::New,
+            false => Stage::Recording,
+        },
+        seconds: show.iter().map(|e| e.seconds).sum(),
+        bytes: show.iter().map(|e| e.bytes).sum(),
+        cloud: show.iter().any(|e| e.cloud),
+        parts: show.iter().map(part).collect(),
+        ..first
+    })
+}
+
 impl Library {
-    /// Every set in the user's folders, newest first.
-    pub fn scan(&self, config_dir: &Path, now: u64) -> Vec<SetEntry> {
+    /// Every set in the user's folders, newest first. `cover` finds a show's picture on the
+    /// user's website, from its date and place.
+    pub fn scan(
+        &self,
+        config_dir: &Path,
+        now: u64,
+        cover: &dyn Fn(&str, &str) -> Option<String>,
+    ) -> Vec<SetEntry> {
         let hidden: HashSet<PathBuf> = list(config_dir, HIDDEN).into_iter().collect();
         let (mut entries, mut art) = (Vec::new(), HashMap::new());
         let mut seen = HashSet::new();
@@ -264,10 +398,16 @@ impl Library {
             tracklists.retain(|f| seen.insert(f.path.clone()));
             audio.retain(|f| seen.insert(f.path.clone()));
             for (tracklist, files) in group(tracklists, audio) {
-                let Some((entry, pictures)) = self.entry(config_dir, tracklist, files, now) else {
+                let Some((mut entry, files)) = self.entry(config_dir, tracklist, files, now) else {
                     continue;
                 };
-                art.insert(entry.path.clone(), pictures);
+                let web = cover(&entry.date, &entry.venue);
+                if let Some(url) = &web {
+                    // Any number that's another for another address, and exact in JavaScript.
+                    let hash = u64::from(crc32fast::hash(url.as_bytes()));
+                    entry.art = Some(entry.art.unwrap_or(0) + hash);
+                }
+                art.insert(entry.path.clone(), Pictures { files, web });
                 let hidden = hidden.contains(&entry.path);
                 entries.push(SetEntry { hidden, ..entry });
             }
@@ -275,6 +415,7 @@ impl Library {
         lock(&self.read).retain(|path, _| art.contains_key(path));
         lock(&self.thumbs).retain(|path, _| art.contains_key(path));
         *lock(&self.art) = art;
+        let mut entries = shows(entries);
         entries.sort_by(|a, b| (&b.date, &b.name).cmp(&(&a.date, &a.name)));
         entries
     }
@@ -308,6 +449,7 @@ impl Library {
             Some(_) if read.partial => Stage::Partial,
             Some(_) if exported_at == 0 => Stage::Review,
             Some(t) if t.at > exported_at + SLACK => Stage::Changed,
+            Some(_) if read.published_at >= exported_at => Stage::Published,
             Some(_) => Stage::Exported,
             None if read.probed => Stage::Started,
             None if !read.finished && now.saturating_sub(at) < FRESH.as_millis() as u64 => {
@@ -323,10 +465,11 @@ impl Library {
             date = tags.date;
         }
         let dated = !date.is_empty();
+        // A file is dated when its recording ended, which for a late one is the next day.
+        let long = read.seconds.map_or(0, |s| (s * 1000.0) as u64);
+        let span = (at.saturating_sub(long), at);
         if !dated {
-            let made: chrono::DateTime<chrono::Local> =
-                (std::time::UNIX_EPOCH + Duration::from_millis(at)).into();
-            date = made.format("%Y-%m-%d").to_string();
+            date = local_time(span.0).format("%Y-%m-%d").to_string();
         }
         let cover = cover_path_for(&path);
         let pictures: Vec<(PathBuf, u64)> = local(&cover)
@@ -357,6 +500,8 @@ impl Library {
             art: pictures.iter().map(|(_, at)| *at).max(),
             audio: source.map(|s| s.path.clone()).filter(|a| *a != path),
             hidden: false,
+            parts: Vec::new(),
+            span,
             path,
         };
         Some((entry, pictures.into_iter().map(|(p, _)| p).collect()))
@@ -371,7 +516,13 @@ impl Library {
     ) -> Read {
         let progress = paths.map(|p| p.progress.clone());
         let versions = versions_path_for(path);
-        let files = [Some(path), progress.as_deref(), Some(&versions)];
+        let uploaded = published_path_for(path);
+        let files = [
+            Some(path),
+            progress.as_deref(),
+            Some(&versions),
+            Some(&uploaded),
+        ];
         let stamp: Stamp = files
             .into_iter()
             .flatten()
@@ -402,6 +553,9 @@ impl Library {
                     .map(|t| format!("{} {}", t.artist, t.title).trim().to_string())
                     .collect();
             }
+            if local(&uploaded).is_some() {
+                read.published_at = published(path).map_or(0, |p| p.at);
+            }
             if local(&versions).is_some() {
                 read.exported_at = versions::load(path)
                     .unwrap_or_default()
@@ -428,7 +582,7 @@ impl Library {
     /// A set's picture, small: its cover, else the one in its MP3. Only for a set the last
     /// scan listed, so a request can't name any other file.
     pub fn thumb(&self, set: &Path) -> Option<Vec<u8>> {
-        let pictures = lock(&self.art).get(set)?.clone();
+        let pictures = lock(&self.art).get(set)?.files.clone();
         let stamp = pictures
             .iter()
             .filter_map(|p| local(p))
@@ -445,7 +599,7 @@ impl Library {
             .find_map(|p| {
                 let data = if is_mp3(p) {
                     let tag = id3::Tag::read_from_path(p).ok()?;
-                    tag.pictures().next()?.data.clone()
+                    picture_in(&tag)?
                 } else {
                     fs::read(p).ok()?
                 };
@@ -453,6 +607,11 @@ impl Library {
             });
         lock(&self.thumbs).insert(set.to_path_buf(), (stamp, thumb.clone()));
         thumb
+    }
+
+    /// Where a listed set's picture is on the user's website.
+    pub fn web_cover(&self, set: &Path) -> Option<String> {
+        lock(&self.art).get(set)?.web.clone()
     }
 }
 
@@ -488,6 +647,7 @@ fn group(tracklists: Vec<Found>, audio: Vec<Found>) -> Vec<(Option<Found>, Vec<F
 
 #[cfg(test)]
 mod tests {
+    use super::super::publish::{Published, keep_published};
     use super::*;
     use crate::model::{Track, Tracklist, save_tracklist};
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -539,7 +699,7 @@ mod tests {
                 .unwrap();
         }
         fn scan(&self) -> Vec<SetEntry> {
-            self.library.scan(&self.config(), self.now)
+            self.library.scan(&self.config(), self.now, &|_, _| None)
         }
     }
 
@@ -574,6 +734,14 @@ mod tests {
         // Its MP3 can be in another of the folder's folders; it's still one set.
         f.audio("Exports/2026-12-23-Keys-Lounge.mp3", 9_000, 0);
         assert_eq!(keys(&f).stage, Stage::Exported);
+        let uploaded = Published {
+            at: millis(SystemTime::now()),
+            address: "https://media.example.com/a.mp3".into(),
+            name: "a.mp3".into(),
+            size: 9_000,
+        };
+        keep_published(&keys(&f).path, &uploaded).unwrap();
+        assert_eq!(keys(&f).stage, Stage::Published);
         f.age("Exports/2026-12-23-Keys-Lounge.mp3", DAY);
         assert_eq!(keys(&f).stage, Stage::Changed);
     }
@@ -630,6 +798,74 @@ mod tests {
         tag.write_to_path(f.sets().join("b.mp3"), id3::Version::Id3v23)
             .unwrap();
         assert_eq!(stage(&f), Stage::Recording);
+        let b = f.sets().join("b.mp3");
+        let thumb = f.library.thumb(&b).expect("the picture in the MP3");
+        assert_eq!(image::load_from_memory(&thumb).unwrap().width(), THUMB_EDGE);
+    }
+
+    #[test]
+    fn pictures_are_read_however_theyre_described() {
+        use id3::TagLike;
+        let apic = |head: &[u8], kind: u8, desc: &[u8], data: &[u8]| {
+            let data = [head, b"image/jpeg\0", &[kind], desc, data].concat();
+            let version = id3::Version::Id3v23;
+            id3::Frame::with_content(
+                "APIC",
+                id3::Content::Unknown(id3::frame::Unknown { data, version }),
+            )
+        };
+        let mut tag = id3::Tag::new();
+        assert_eq!(picture_in(&tag), None);
+        // "Ā" in UTF-16 has a zero of its own, beside the next letter's.
+        tag.add_frame(apic(&[1], 3, b"\xff\xfe\x00\x01\x00\x01\0\0", b"one"));
+        assert_eq!(picture_in(&tag).unwrap(), b"one");
+        let mut tag = id3::Tag::new();
+        tag.add_frame(apic(&[0], 4, b"Back\0", b"back"));
+        assert_eq!(picture_in(&tag).unwrap(), b"back");
+        tag.add_frame(apic(&[3], 3, b"\0", b"front"));
+        assert_eq!(picture_in(&tag).unwrap(), b"front");
+    }
+
+    #[test]
+    fn a_nights_recordings_are_one_show() {
+        let f = Folder::new();
+        const HOUR: u64 = DAY / 24;
+        let at = |name: &str, hours_ago: u64| {
+            f.audio(name, 20_000_000, 0);
+            f.age(name, hours_ago * HOUR);
+        };
+        at("TASCAM_0167.wav", 54);
+        at("TASCAM_0168.wav", 52);
+        at("TASCAM_0169.wav", 51);
+        // The next night, inside a day of the first file but half a day after the last.
+        at("TASCAM_0170.wav", 32);
+        // Named by hand, or in another folder: not one of them.
+        at("2026-12-23-Keys-Lounge.wav", 51);
+        at("Exports/mix.wav", 52);
+        let all = f.scan();
+        let parts =
+            |s: &SetEntry| -> Vec<String> { s.parts.iter().map(|p| p.name.clone()).collect() };
+        let show = all.iter().find(|s| s.name == "TASCAM_0167").unwrap();
+        assert_eq!(parts(show), ["TASCAM_0167", "TASCAM_0168", "TASCAM_0169"]);
+        assert_eq!((show.stage, show.bytes), (Stage::New, 60_000_000));
+        assert_eq!(
+            show.title,
+            local_time(f.now - 54 * HOUR)
+                .format("%B %-d, %Y")
+                .to_string()
+        );
+        assert_eq!(all.len(), 4, "{all:?}");
+        assert!(
+            all.iter()
+                .filter(|s| s.name != "TASCAM_0167")
+                .all(|s| s.parts.is_empty())
+        );
+
+        // One being identified, or left out, stands by itself.
+        set_hidden(&f.config(), &f.sets().join("TASCAM_0168.wav"), true).unwrap();
+        let all = f.scan();
+        let show = all.iter().find(|s| s.name == "TASCAM_0167").unwrap();
+        assert_eq!(parts(show), ["TASCAM_0167", "TASCAM_0169"]);
     }
 
     #[test]

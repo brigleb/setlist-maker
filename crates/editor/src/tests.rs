@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -96,6 +96,14 @@ impl Fetch for WebHandle {
             let body = r#"{"results": [{"artworkUrl100": "https://img.example/play.jpg"}]}"#;
             return Ok(body.into());
         }
+        if url == "https://dj.example/sitemap.xml" {
+            return Ok("<url><loc>https://dj.example/show</loc></url>".into());
+        }
+        if url == "https://dj.example/show" {
+            let show = r#"<script type="application/ld+json">{"startDate": "2025-01-18",
+                "image": "https://img.example/show.jpg"}</script>"#;
+            return Ok(show.into());
+        }
         if url.starts_with("https://img.example/") {
             return Ok(png());
         }
@@ -122,12 +130,16 @@ fn fixture() -> Fixture {
 }
 
 fn fixture_with(audio_cap: Option<u64>) -> Fixture {
+    fixture_changed(audio_cap, |_| {})
+}
+
+fn fixture_changed(audio_cap: Option<u64>, change: impl FnOnce(&mut Config)) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let gate = Arc::new(Gate::default());
     let web = Arc::new(FakeWeb::default());
     let closed = Arc::new(Mutex::new(false));
     let (g, c) = (gate.clone(), closed.clone());
-    let config = Config {
+    let mut config = Config {
         config_dir: dir.path().join("config"),
         artwork: ArtworkCache::new(
             dir.path().join("cache"),
@@ -146,9 +158,13 @@ fn fixture_with(audio_cap: Option<u64>) -> Fixture {
         audio_cap,
         find_claude: Box::new(|| None),
         choose: Box::new(|_| None),
+        secrets: Box::new(crate::Remembered::default()),
+        s3: None,
+        s3_retry: Duration::from_millis(20),
         on_close: Box::new(move || *c.lock().unwrap() = true),
         reveal: Box::new(|_| {}),
     };
+    change(&mut config);
     Fixture {
         editor: Editor::new(config),
         dir,
@@ -1198,6 +1214,44 @@ fn home_lists_the_folders_sets_and_the_run_in_the_window() {
 }
 
 #[test]
+fn a_past_shows_cover_comes_from_the_users_website() {
+    let f = fixture();
+    let folder = f.path("sets");
+    fs::create_dir_all(&folder).unwrap();
+    let old = folder.join("2025-01-18-Radio-Room.wav");
+    fs::File::create(&old).unwrap().set_len(20_000_000).unwrap();
+    f.tell("/api/home/folder", json!({"path": folder}));
+    let home = f.ask("/api/home");
+    assert_eq!(
+        (&home["site"], &home["sets"][0]["art"]),
+        (&Value::Null, &Value::Null)
+    );
+    assert!(
+        f.web.0.lock().unwrap().is_empty(),
+        "nothing's asked for without a site"
+    );
+
+    assert_eq!(
+        f.tell("/api/home/site", json!({"address": "nope"}))["ok"],
+        false
+    );
+    assert_eq!(
+        f.tell("/api/home/site", json!({"address": "dj.example"}))["ok"],
+        true
+    );
+    f.wait_until("the cover", |f| {
+        !f.ask("/api/home")["sets"][0]["art"].is_null()
+    });
+    let home = f.ask("/api/home");
+    assert_eq!(home["site"]["address"], "https://dj.example/");
+    assert_eq!(home["site"]["shows"], 1);
+    let art = format!("/api/home/art?path={}", old.display());
+    assert_eq!(f.get(&art).status, 200);
+    f.tell("/api/home/site", json!({"address": ""}));
+    assert_eq!(f.ask("/api/home")["sets"][0]["art"], Value::Null);
+}
+
+#[test]
 fn home_says_how_the_run_is_getting_on() {
     let f = fixture();
     let audio = f.set(None);
@@ -1215,4 +1269,370 @@ fn home_says_how_the_run_is_getting_on() {
     f.wait_until("the end", |f| {
         f.get("/api/home").body_json()["live"].is_null()
     });
+}
+
+// ---- publishing ----
+
+/// A stand-in for S3: what's in the bucket, and how it misbehaves.
+#[derive(Default)]
+struct Bucket {
+    files: std::collections::BTreeMap<String, Vec<u8>>,
+    /// Each unfinished upload's parts, by its ID.
+    uploads: std::collections::BTreeMap<String, std::collections::BTreeMap<usize, Vec<u8>>>,
+    asked: Vec<String>,
+    /// Hang up on this many parts, or on the answer to finishing.
+    drop_parts: usize,
+    drop_finish: usize,
+    /// Refuse everything with this code.
+    refuse: Option<&'static str>,
+    no_acls: bool,
+    acl: Vec<bool>,
+}
+
+struct FakeS3 {
+    base: String,
+    bucket: Arc<Mutex<Bucket>>,
+}
+
+fn fake_s3() -> FakeS3 {
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", server.server_addr());
+    let bucket = Arc::new(Mutex::new(Bucket::default()));
+    let b = bucket.clone();
+    std::thread::spawn(move || {
+        for request in server.incoming_requests() {
+            let b = b.clone();
+            std::thread::spawn(move || answer_s3(&b, request));
+        }
+    });
+    FakeS3 { base, bucket }
+}
+
+/// A connection that breaks: tiny_http can't close one, so it answers with nonsense.
+fn hang_up(request: tiny_http::Request) {
+    use std::io::Write;
+    let mut out = request.into_writer();
+    let _ = out.write_all(b"gone\r\n\r\n").and_then(|()| out.flush());
+}
+
+fn answer_s3(bucket: &Mutex<Bucket>, mut request: tiny_http::Request) {
+    use tiny_http::{Header, Method, Response};
+    let mut body = Vec::new();
+    let _ = std::io::Read::read_to_end(request.as_reader(), &mut body);
+    let url = request.url().to_string();
+    let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+    let key = path.trim_start_matches('/').to_string();
+    let method = request.method().clone();
+    let header = |name: &'static str| {
+        let found = request.headers().iter().find(|h| h.field.equiv(name));
+        found.map(|h| h.value.to_string())
+    };
+    let signed = header("authorization");
+    let mut b = bucket.lock().unwrap();
+    b.asked.push(format!("{method} {url}"));
+    let reply = |request: tiny_http::Request, status: u16, text: String, headers: &[String]| {
+        let mut r = Response::from_string(text)
+            .with_status_code(status)
+            .with_chunked_threshold(usize::MAX);
+        for h in headers {
+            r.add_header(h.parse::<Header>().unwrap());
+        }
+        let _ = request.respond(r);
+    };
+    let refuse = |request, status, code: &str| {
+        let xml = format!("<Error><Code>{code}</Code><Message>No.</Message></Error>");
+        reply(request, status, xml, &[]);
+    };
+    if let Some(signed) = &signed {
+        assert!(signed.starts_with("AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/"));
+        if let Some(code) = b.refuse {
+            return refuse(request, 403, code);
+        }
+    }
+    let upload = query
+        .split('&')
+        .find_map(|q| q.strip_prefix("uploadId="))
+        .map(str::to_string);
+    match (&method, upload) {
+        (Method::Head, _) => match b.files.get(&key) {
+            Some(data) => {
+                let when = "Last-Modified: Tue, 03 Nov 2026 19:40:47 GMT".to_string();
+                reply(request, 200, "x".repeat(data.len()), &[when]);
+            }
+            None => reply(request, 404, String::new(), &[]),
+        },
+        (Method::Post, None) => {
+            let public = header("x-amz-acl").is_some();
+            b.acl.push(public);
+            if public && b.no_acls {
+                return refuse(request, 400, "AccessControlListNotSupported");
+            }
+            let id = format!("up{}", b.acl.len());
+            b.uploads.insert(id.clone(), Default::default());
+            let xml = format!("<R><UploadId>{id}</UploadId></R>");
+            reply(request, 200, xml, &[]);
+        }
+        (Method::Put, Some(id)) => {
+            if b.drop_parts > 0 {
+                b.drop_parts -= 1;
+                hang_up(request);
+                return;
+            }
+            let number = query.split('&').find_map(|q| q.strip_prefix("partNumber="));
+            let number: usize = number.unwrap().parse().unwrap();
+            let parts = b.uploads.get_mut(&id).unwrap();
+            parts.insert(number, body);
+            reply(
+                request,
+                200,
+                String::new(),
+                &[format!("ETag: \"p{number}\"")],
+            );
+        }
+        (Method::Post, Some(id)) => {
+            let Some(parts) = b.uploads.get(&id).cloned() else {
+                return refuse(request, 404, "NoSuchUpload");
+            };
+            if header("if-none-match").is_some() && b.files.contains_key(&key) {
+                return refuse(request, 412, "PreconditionFailed");
+            }
+            let listed = String::from_utf8(body).unwrap();
+            for number in parts.keys() {
+                assert!(listed.contains(&format!("<ETag>&quot;p{number}&quot;</ETag>")));
+            }
+            b.files.insert(key, parts.into_values().flatten().collect());
+            b.uploads.remove(&id);
+            if b.drop_finish > 0 {
+                b.drop_finish -= 1;
+                hang_up(request);
+                return;
+            }
+            reply(request, 200, "<R></R>".into(), &[]);
+        }
+        (Method::Delete, Some(id)) => {
+            b.uploads.remove(&id);
+            reply(request, 204, String::new(), &[]);
+        }
+        // Nothing here ever deletes a file.
+        other => panic!("{other:?} {url}"),
+    }
+}
+
+impl FakeS3 {
+    fn bucket(&self) -> MutexGuard<'_, Bucket> {
+        self.bucket.lock().unwrap()
+    }
+}
+
+/// A set with its MP3, and somewhere to publish it.
+fn publishing() -> (Fixture, FakeS3) {
+    let s3 = fake_s3();
+    let base = s3.base.clone();
+    let f = fixture_changed(None, move |c| c.s3 = Some(base));
+    let audio = f.sample_set();
+    f.open(&audio);
+    let saved = f.tell("/api/publish/settings", s3_settings());
+    assert_eq!(saved["ok"], true, "{saved}");
+    (f, s3)
+}
+
+fn s3_settings() -> Value {
+    json!({
+        "bucket": "my-media", "region": "us-west-2", "folder": "sets", "address": "",
+        "key_id": "AKIAIOSFODNN7EXAMPLE", "secret": "shh-very-secret",
+    })
+}
+
+impl Fixture {
+    fn ask(&self, target: &str) -> Value {
+        self.get(target).body_json()
+    }
+
+    fn tell(&self, target: &str, body: Value) -> Value {
+        self.post(target, body).body_json()
+    }
+
+    fn published(&self) -> Value {
+        let since = Instant::now();
+        loop {
+            let job = self.ask("/api/publish/job");
+            if job["state"] != "running" {
+                return job;
+            }
+            assert!(since.elapsed() < Duration::from_secs(20), "{job}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+#[test]
+fn a_set_is_published_to_its_folder() {
+    let (f, s3) = publishing();
+    let info = f.ask("/api/publish");
+    assert_eq!(info["file"]["name"], "set");
+    assert_eq!(info["to"], json!({"bucket": "my-media", "folder": "sets"}));
+    let named = f.ask("/api/publish?name=2026-09-28%20Keys");
+    let address = format!("{}/sets/2026-09-28%20Keys.mp3", s3.base);
+    assert_eq!(
+        (&named["address"], &named["already"]),
+        (&json!(address), &Value::Null)
+    );
+
+    s3.bucket().drop_parts = 2; // the connection goes twice
+    s3.bucket().no_acls = true; // and the bucket has its own rule for who can read
+    let began = f.tell("/api/publish", json!({"name": "2026-09-28 Keys"}));
+    assert_eq!(began["ok"], true, "{began}");
+    let done = f.published();
+    assert_eq!(
+        (&done["state"], &done["public"]),
+        (&json!("done"), &json!(true)),
+        "{done}"
+    );
+    assert_eq!(done["address"], address);
+    let sent = s3.bucket().files["sets/2026-09-28%20Keys.mp3"].clone();
+    assert_eq!(sent, fs::read(f.path("set.mp3")).unwrap());
+    assert_eq!(s3.bucket().acl, [true, false]);
+    assert!(s3.bucket().uploads.is_empty());
+    assert_eq!(f.ask("/api/publish")["published"]["address"], address);
+    // The home screen knows, once the set has been exported.
+    let kept = fs::read_to_string(f.path("config/config.json")).unwrap();
+    assert!(
+        !kept.contains("shh") && !kept.contains("unfinished"),
+        "{kept}"
+    );
+    assert!(!f.ask("/api/publish/settings").to_string().contains("shh"));
+}
+
+#[test]
+fn nothing_is_replaced_without_being_told_to() {
+    let (f, s3) = publishing();
+    s3.bucket()
+        .files
+        .insert("sets/set.mp3".into(), b"theirs".to_vec());
+    let named = f.ask("/api/publish?name=set");
+    assert_eq!(
+        named["already"],
+        json!({"size": 6, "modified": 1_793_734_847_000_u64})
+    );
+    f.tell("/api/publish", json!({"name": "set"}));
+    let job = f.published();
+    assert_eq!(
+        job["error"], "there's already a file with that name",
+        "{job}"
+    );
+    assert_eq!(s3.bucket().files["sets/set.mp3"], b"theirs");
+    assert!(!s3.bucket().asked.iter().any(|a| a.starts_with("PUT")));
+    f.tell("/api/publish", json!({"name": "set", "replace": true}));
+    assert_eq!(f.published()["state"], "done");
+    assert_ne!(s3.bucket().files["sets/set.mp3"], b"theirs");
+}
+
+#[test]
+fn a_lost_answer_to_the_last_call_is_still_a_finished_upload() {
+    let (f, s3) = publishing();
+    s3.bucket().drop_finish = 1;
+    f.tell("/api/publish", json!({"name": "set"}));
+    let job = f.published();
+    assert_eq!(job["state"], "done", "{job}");
+}
+
+#[test]
+fn a_refused_upload_says_why_and_leaves_nothing() {
+    let (f, s3) = publishing();
+    s3.bucket().refuse = Some("SignatureDoesNotMatch");
+    f.tell("/api/publish", json!({"name": "set"}));
+    let job = f.published();
+    assert_eq!(
+        job["error"],
+        "the secret key doesn't go with that access key ID"
+    );
+    let tested = f.tell("/api/publish/test", s3_settings());
+    assert_eq!(tested["error"], job["error"]);
+    s3.bucket().refuse = Some("AccessDenied");
+    let named = f.ask("/api/publish?name=set");
+    assert_eq!(
+        named["unsure"],
+        "this access key can't check what's in the folder"
+    );
+    s3.bucket().refuse = None;
+    assert_eq!(f.tell("/api/publish/test", s3_settings())["ok"], true);
+    assert!(s3.bucket().uploads.is_empty() && s3.bucket().files.is_empty());
+}
+
+#[test]
+fn a_cancelled_upload_is_dropped_and_one_cut_off_is_cleared_away_next_time() {
+    let (f, s3) = publishing();
+    s3.bucket().drop_parts = usize::MAX;
+    f.tell("/api/publish", json!({"name": "set"}));
+    let since = Instant::now();
+    while f.ask("/api/publish/job")["waiting"] != true {
+        assert!(since.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let again = f.tell("/api/publish", json!({"name": "set"}));
+    assert_eq!(again["error"], "already uploading");
+    f.editor.cancel_publishing();
+    assert_eq!(f.published()["state"], "cancelled");
+    assert!(s3.bucket().uploads.is_empty() && s3.bucket().files.is_empty());
+
+    s3.bucket().drop_parts = 0;
+    s3.bucket().uploads.insert("old".into(), Default::default());
+    let config = f.path("config/config.json");
+    let mut saved: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    saved["unfinished_upload"] =
+        json!({"bucket": "my-media", "key": "sets/a.mp3", "upload": "old"});
+    fs::write(&config, saved.to_string()).unwrap();
+    f.tell("/api/publish", json!({"name": "set"}));
+    assert_eq!(f.published()["state"], "done");
+    assert!(s3.bucket().uploads.is_empty());
+}
+
+#[test]
+fn publishing_settings_need_a_secret_that_goes_with_the_key() {
+    let (f, _s3) = publishing();
+    let mut typed = s3_settings();
+    typed["secret"] = json!("");
+    typed["folder"] = json!("/other/");
+    assert_eq!(f.tell("/api/publish/settings", typed.clone())["ok"], true);
+    let kept = f.ask("/api/publish/settings");
+    assert_eq!(kept["settings"]["folder"], "other");
+    typed["key_id"] = json!("AKIAIOSFODNN7ANOTHER");
+    let refused = f.tell("/api/publish/settings", typed);
+    assert_eq!(refused["error"], "enter the secret key that goes with it");
+    let from = f
+        .ask("/api/publish/settings?from=https%3A%2F%2Fa-b.s3.us-east-2.amazonaws.com%2Fc%2Fd.mp3");
+    assert_eq!(from["settings"]["bucket"], "a-b");
+}
+
+#[test]
+fn the_last_checks_compare_the_mp3_with_the_set() {
+    let (f, _s3) = publishing();
+    let says = |f: &Fixture| -> Vec<(bool, String)> {
+        let info = f.ask("/api/publish");
+        let all = info["file"]["checks"].as_array().unwrap();
+        all.iter()
+            .map(|c| (c["good"] == true, c["says"].as_str().unwrap().to_string()))
+            .collect()
+    };
+    let before = says(&f);
+    assert!(
+        before.contains(&(false, "There are no chapters in the MP3".into())),
+        "{before:?}"
+    );
+    assert_eq!(f.tell("/api/chapters", json!({}))["ok"], true);
+    let after = says(&f);
+    assert!(
+        after[0].0 && after[0].1.ends_with("chapters, the same as the tracklist"),
+        "{after:?}"
+    );
+    let edit = json!({"tracks": [{"index": 0, "artist": "Someone", "title": "Else"}]});
+    assert_eq!(f.tell("/api/save", edit)["ok"], true);
+    let changed = says(&f);
+    assert_eq!(
+        changed[0],
+        (
+            false,
+            "The tracklist has changed since this MP3 was made".into()
+        )
+    );
 }

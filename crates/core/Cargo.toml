@@ -1,6 +1,6 @@
 [package]
 name = "hindsight-core"
-version = "0.1.5"
+version = "0.1.7"
 description = "Hindsight's model, engine, audio, Shazam, artwork and chapters: everything with no UI"
 edition.workspace = true
 rust-version.workspace = true
@@ -19,6 +19,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 # CHAPs need no reordering, #33), and worked around its gaps (UTF-8 in v2.3, CTOC's one-byte
 # count, no v2.4 conversion). Re-check those before moving it.
 id3 = { version = "=1.17.2", default-features = false }
+hmac = "0.12"
 indexmap = "2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
 log = "0.4"

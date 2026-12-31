@@ -494,6 +494,14 @@ dialog.sheet::backdrop { background:rgba(0,0,0,.55); }
 
 #ask { width:460px; }
 #ask-body p { margin:0; line-height:1.45; }
+.parts { margin:12px 0 0; padding:0; list-style:none; border-top:1px solid var(--line); }
+.parts li { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 0; border-bottom:1px solid var(--line); }
+.parts b, .parts span { display:block; }
+.parts b { font-weight:600; }
+.parts span { color:var(--muted); font-variant-numeric:tabular-nums; }
+#site-dialog { width:460px; font-size:13px; }
+#site-dialog .pub-grid { margin:4px 0; }
+#site-state.bad { color:var(--warn); }
 #ask-buttons { display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; }
 .ask-compare { display:grid; grid-template-columns:max-content 1fr; gap:6px 12px; margin:0; font-size:14px; }
 .ask-compare dt { color:var(--muted); font-size:12px; padding-top:2px; }
@@ -577,6 +585,32 @@ textarea.ex-in { height:auto; padding:6px 9px; resize:vertical; line-height:1.4;
 .ex-made { display:flex; align-items:center; gap:12px; overflow-wrap:anywhere; }
 .ex-made .ic { font-size:28px; color:var(--ok); }
 #ex-made { font-weight:600; font-size:14px; }
+/* Publish (web/publish.js) borrows the Export sheet's parts. */
+#publish-dialog, #pubset-dialog { width:560px; overflow:auto; }
+#publish-dialog .ic { flex:none; }
+#pub-form, #pub-progress, #pub-done, #ps-form { display:flex; flex-direction:column; gap:12px; font-size:13px; }
+#pub-checks { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px; }
+#pub-checks li { display:flex; align-items:flex-start; gap:8px; line-height:1.35; }
+#pub-checks .ic { margin-top:1px; color:var(--ok); }
+#pub-checks .bad .ic { color:var(--warn); }
+#pub-export { align-self:flex-start; }
+.pub-grid { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:8px 12px; align-items:center; }
+#pub-form .pub-grid { border-top:1px solid var(--line); padding-top:12px; }
+.pub-grid > label[for], .pub-grid > span { color:var(--muted); text-align:right; }
+.pub-wide { grid-column:2; line-height:1.35; }
+.pub-wide.bad { color:var(--warn); }
+.pub-wide.good { color:var(--ok); }
+.pub-wide:empty { display:none; }
+#pub-to { flex:1; min-width:0; color:var(--text); overflow-wrap:anywhere; }
+#pub-name { flex:1; }
+#pub-address { overflow-wrap:anywhere; user-select:text; -webkit-user-select:text; }
+#pub-already { display:flex; gap:8px; align-items:baseline; }
+#pub-size, #ps-test { margin-right:auto; }
+#pub-size { color:var(--muted); }
+#pub-stage { font-variant-numeric:tabular-nums; }
+#pub-bar { width:100%; height:8px; accent-color:var(--accent); }
+#pub-made { font-weight:600; font-size:14px; }
+#pub-made-at { user-select:text; -webkit-user-select:text; }
 
 /* ---- the context menu (#59): a modal <dialog> with a clear backdrop ---- */
 #menu { position:fixed; inset:auto; margin:0; padding:5px; border:1px solid var(--btn-border); border-radius:9px;

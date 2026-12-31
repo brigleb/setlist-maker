@@ -757,7 +757,7 @@ CLI application with the following modules:
   controls and Generate; inert under this server, which never answers `open` in `/api/tracklist`),
   `export` (the Rust app's Export sheet: `crates/editor/src/export.rs`, encoding with the FLAME
   sources vendored in `crates/flame`), `versions` (the Rust app's earlier versions:
-  `crates/editor/src/versions.rs`), `home` (the Rust app's home screen, below)
+  `crates/editor/src/versions.rs`), `publish` (the Rust app's upload to S3, below), `home` (the Rust app's home screen, below)
   and `main` (load, render, save, Done, the live poll). `main` is the entry and
   imports the rest.
 - **State that more than one module reassigns lives on `S` in `state.js`**, because an imported
@@ -785,6 +785,24 @@ CLI application with the following modules:
   **Never read a file `in_cloud()` says isn't downloaded**: one byte makes iCloud fetch all of it.
   Names, dates and sizes are safe. `openPath()` on a set with no tracklist starts a run, so a
   click on one asks first.
+  - Recordings with no date in their name that start within a day of each other, with no break of
+    12 hours, are listed as one show (`library::shows()`, `SetEntry.parts`): the recorder splits a
+    night into files. Hindsight can't join them yet; the page says so, or opens the set that's
+    already dated that day.
+  - A set's picture is its `_cover.jpg`, else the one in its MP3, else the one on the user's
+    website for that date (`crates/core/src/site.rs`, `website` in `config.json`): the sitemap's
+    pages, read by their schema.org `startDate` and `image`, looked at once a day and cached in
+    `artwork/shows`. The `id3` crate is built without `decode_picture`, so `tag.pictures()` is
+    always empty: `library::picture_in()` reads `APIC` itself.
+- **Publishing (the Rust app)** uploads the finished MP3 to the user's folder on Amazon S3:
+  `publish.js`, `crates/editor/src/publish.rs`, `crates/core/src/s3.rs` (signing and multipart
+  calls, checked against Amazon's published signatures) and `model/publish.rs` (the destination,
+  `publish` in `config.json`, and `<set>_published.json`). The secret key lives only in the
+  Keychain (`secrets.rs`), and no route returns it. Rules to keep: it writes only inside the
+  folder, there's no call that deletes a file, and an upload that wasn't told to replace carries
+  `If-None-Match: *`, so S3 refuses whatever the page showed. An upload cut off by quitting is
+  noted in `config.json` and dropped by the next one. `hindsight serve --s3 URL` publishes to a
+  stand-in, and `serve` never touches the Keychain. The repo is public: no real bucket in it.
 - **Rendering is Preact** (#53): vendored Preact 10 and htm (tagged templates, so no JSX and no
   build). See `web/LICENSES.md` for versions and hashes; an import map in the page resolves the
   bare `"preact"` the hooks file imports, and the page's own modules go through `ui.js` only.

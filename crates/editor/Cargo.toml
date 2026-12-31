@@ -1,6 +1,6 @@
 [package]
 name = "hindsight-editor"
-version = "0.1.5"
+version = "0.1.7"
 description = "Hindsight's editor backend: the page's routes, the open set, live runs"
 edition.workspace = true
 rust-version.workspace = true
@@ -17,5 +17,11 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 tempfile = "3"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# The Keychain, for the S3 secret key.
+security-framework = "3"
+
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+# A stand-in for S3.
+tiny_http = "0.12"

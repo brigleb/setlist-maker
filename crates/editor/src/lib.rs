@@ -8,8 +8,10 @@ mod claude;
 mod export;
 mod home;
 mod http;
+mod publish;
 mod range;
 mod routes;
+mod secrets;
 mod session;
 #[cfg(test)]
 mod tests;
@@ -24,10 +26,12 @@ use hindsight_core::audio::peaks;
 use hindsight_core::model::fileio::config_dir;
 use hindsight_core::model::library::Library;
 use hindsight_core::run::BACKOFF;
+use hindsight_core::site::Site;
 
 pub use claude::find_claude;
 pub use home::Choose;
 pub use http::{Body, Reply, Request};
+pub use secrets::{Keychain, Remembered, Secrets};
 pub use session::{EndRun, ListenFor, OpenListener, Opening, classify, shazam_listener};
 
 use session::Phase;
@@ -53,6 +57,12 @@ pub struct Config {
     pub on_close: Box<dyn Fn() + Send + Sync>,
     /// Asks the user for a file or folder, with the system's own panel; `serve` has none.
     pub choose: Box<dyn Fn(Choose) -> Option<PathBuf> + Send + Sync>,
+    /// Where the S3 secret key is kept.
+    pub secrets: Box<dyn Secrets>,
+    /// Stands in for Amazon S3's own address, for checks.
+    pub s3: Option<String>,
+    /// Before a dropped upload is tried again, the first time.
+    pub s3_retry: Duration,
     /// Shows a file in Finder.
     pub reveal: Box<dyn Fn(&Path) + Send + Sync>,
 }
@@ -73,6 +83,9 @@ impl Config {
             find_claude: Box::new(|| None),
             on_close: Box::new(|| {}),
             choose: Box::new(|_| None),
+            secrets: Box::new(Keychain),
+            s3: None,
+            s3_retry: Duration::from_secs(1),
             reveal: Box::new(|path| {
                 let shown = std::process::Command::new("open")
                     .arg("-R")
@@ -107,7 +120,9 @@ pub struct Editor {
     /// Held by saves and embeds, which both write the set's files from its tracklist.
     pub(crate) writing: Mutex<()>,
     pub(crate) exports: export::Exports,
+    pub(crate) publishing: publish::Publishing,
     pub(crate) library: Library,
+    pub(crate) site: Site,
     claude: OnceLock<Option<PathBuf>>,
     /// When this window last asked Shazam (a run or a click), so a new sampler waits its turn.
     last_shazam: Mutex<Option<std::time::Instant>>,
@@ -115,6 +130,7 @@ pub struct Editor {
 
 impl Editor {
     pub fn new(config: Config) -> Arc<Editor> {
+        let site = Site::new(config.artwork.dir().join("shows"));
         let editor = Arc::new(Editor {
             config,
             state: Mutex::new(State {
@@ -126,7 +142,9 @@ impl Editor {
             }),
             writing: Mutex::new(()),
             exports: export::Exports::default(),
+            publishing: publish::Publishing::default(),
             library: Library::default(),
+            site,
             claude: OnceLock::new(),
             last_shazam: Mutex::new(None),
         });

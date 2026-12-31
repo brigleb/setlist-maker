@@ -29,6 +29,7 @@ import { mergeBlocked, mergeInto, mergeSelection, mergeWords, moveStart, restore
   tidyTitles, tidyable } from "./edits.js";
 import { identifyAt, sampleAt } from "./inspector.js";
 import { openExport } from "./export.js";
+import { openPublish, openPublishSettings } from "./publish.js";
 import { openVersions } from "./versions.js";
 import { chooseRecording, goHome } from "./home.js";
 import { hasArtwork, setEpisodeCover, showArtwork } from "./artwork.js";
@@ -201,6 +202,8 @@ export const COMMANDS = [
   { id: "embed", group: "Set", label: "Embed chapters in the MP3", when: () => shown("embed"),
     run: () => { showTab("set"); button("embed").click(); } },
   { id: "export", group: "Set", label: "Export the MP3…", keys: ["⌘E"], when: () => shown("export"), run: () => openExport() },
+  { id: "publish", group: "Set", label: "Publish the MP3…", when: () => shown("publish"), run: () => openPublish() },
+  { id: "publish-settings", group: "Set", label: "Publishing settings…", keys: ["⌘,"], when: () => S.app, run: () => openPublishSettings() },
   { id: "shortcuts", group: "Set", label: "Show the keyboard shortcuts", keys: ["?"], when: () => true, run: () => openSheet() },
   { id: "done", group: "Set", label: "Done: close the editor", when: () => !S.app, run: () => button("done").click() },
   { id: "home", group: "Set", label: "All sets", when: () => S.app, run: () => goHome() },

@@ -109,6 +109,14 @@ impl<F: Fetch> ArtworkCache<F> {
         }
     }
 
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    pub fn web(&self) -> &F {
+        &self.fetch
+    }
+
     fn path(&self, key: &str, ext: &str) -> PathBuf {
         self.dir.join(format!("{key}.{ext}"))
     }

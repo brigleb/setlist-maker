@@ -9,6 +9,7 @@ pub mod fileio;
 pub mod library;
 pub mod markdown;
 pub mod progress;
+pub mod publish;
 pub mod store;
 pub mod track;
 pub mod uploads;

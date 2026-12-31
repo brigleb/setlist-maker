@@ -19,6 +19,7 @@ import { during } from "./activity.js";
 import { load, settle } from "./main.js";
 import { artDialog, uploadCover, uploadTrackArt } from "./artwork.js";
 import { exporting } from "./export.js";
+import { publishing } from "./publish.js";
 import { leaveHome, refresh } from "./home.js";
 
 const tauri = window.__TAURI__;
@@ -243,6 +244,17 @@ if (tauri && tauri.event) {
         buttons: [
           { label: "Stop and close", value: "stop", danger: true },
           { label: "Keep exporting", value: null, primary: true },
+        ],
+      });
+      if (!v) return;
+    }
+    if (publishing) {
+      const v = await ask({
+        title: "Stop uploading?",
+        body: "The MP3 isn't all there yet. Closing Hindsight now drops what's been sent, and nothing is published.",
+        buttons: [
+          { label: "Stop and close", value: "stop", danger: true },
+          { label: "Keep uploading", value: null, primary: true },
         ],
       });
       if (!v) return;

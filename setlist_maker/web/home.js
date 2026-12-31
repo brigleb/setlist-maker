@@ -5,11 +5,12 @@
 // (crates/core/src/model/library.rs), so it's asked for again while it shows.
 
 import { S } from "./state.js";
-import { audio, toast } from "./dom.js";
-import { ask } from "./dialog.js";
+import { audio, el, toast } from "./dom.js";
+import { ask, sheet } from "./dialog.js";
 import { html, Icon, render } from "./ui.js";
 import { done, endRunChoice, openPath, post } from "./app.js";
 import { load } from "./main.js";
+import { openPublishSettings } from "./publish.js";
 
 const root = document.getElementById("home");
 const side = document.getElementById("home-side");
@@ -72,18 +73,21 @@ window.addEventListener("focus", () => { if (S.atHome) refresh(); });
 // ---- what the sets are ----
 
 const key = venue => venue.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-const isLive = s => !!data.live && (data.live.tracklist === s.path || data.live.audio === s.path || data.live.audio === s.audio);
+const isLive = s => !!data.live && (data.live.tracklist === s.path || [s.path, s.audio, ...s.parts.map(p => p.path)].includes(data.live.audio));
+// The set already made from a night's recordings: one named for that day.
+const madeFrom = s => s.parts.length ? data.sets.find(o => o.dated && o.date === s.date) : null;
 const WAITING = ["new", "started", "partial", "review", "changed"];
 const VIEWS = {
   all: { label: "All sets", icon: "grid", has: () => true },
   new: { label: "New recordings", icon: "waveform", has: s => s.stage === "new" || s.stage === "started" },
   review: { label: "To review", icon: "ear", has: s => ["partial", "review", "changed"].includes(s.stage) },
   exported: { label: "Exported", icon: "check-circle", has: s => s.stage === "exported" },
+  published: { label: "Published", icon: "upload", has: s => s.stage === "published" },
 };
 const NEEDS = {
   new: "Not identified yet", started: "Stopped partway", partial: "Stopped before the end",
   review: "Ready to review", changed: "Changed since its MP3 was made",
-  exported: "Exported", recording: "No tracklist",
+  exported: "Exported", published: "Published", recording: "No tracklist",
 };
 
 const length = s => {
@@ -94,6 +98,7 @@ const length = s => {
 const size = b => (b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.round(b / 1e6) + " MB");
 const count = n => n + (n === 1 ? " track" : " tracks");
 const day = s => new Date(s.date + "T12:00:00");
+const clock = ms => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const about = s => { const m = Math.max(1, Math.round(s / 60)); return m < 90 ? m + " min" : Math.round(m / 60) + " hours"; };
 
 // Venues with more than one set, the busiest first, spelled as most are.
@@ -112,8 +117,39 @@ function venues(sets) {
 
 // ---- what can be done with one ----
 
+// A show its recorder split into files: what they are, and what to do about it.
+async function openParts(s) {
+  const made = madeFrom(s);
+  let picked = null;
+  const body = el("div");
+  body.append(el("p", null, made
+    ? "They look like the recordings " + made.name + " was made from."
+    : "Hindsight can't join recordings yet. Join them in your audio editor and save the result in the same folder, named like " + s.date + "-Place, and it'll be here to identify."));
+  const list = el("ul", "parts");
+  for (const p of s.parts) {
+    const row = el("li");
+    const words = el("div");
+    words.append(el("b", null, p.name), el("span", null, [clock(p.started), length(p.seconds) || size(p.bytes), p.cloud && "in iCloud"].filter(Boolean).join(", ")));
+    const go = el("button", "tbtn", "Identify…");
+    go.type = "button";
+    go.setAttribute("aria-label", "Identify only " + p.name);
+    go.onclick = () => { picked = p; document.getElementById("ask").close(); };
+    row.append(words, go);
+    list.append(row);
+  }
+  body.append(list);
+  const go = await ask({
+    title: s.title + " is in " + s.parts.length + " recordings",
+    body,
+    buttons: [{ label: "Close", value: null, primary: !made }, ...(made ? [{ label: "Open the set", value: "set", primary: true }] : [])],
+  });
+  if (picked) open({ ...picked, title: picked.name, stage: "new", parts: [] });
+  else if (go) open(made);
+}
+
 async function open(s) {
   if (isLive(s)) { leaveHome(); document.title = (S.fileName || "Hindsight") + " — Hindsight"; return; }
+  if (s.parts.length) { openParts(s); return; }
   if (["new", "started", "recording"].includes(s.stage)) {
     const time = s.seconds ? "about " + about(s.seconds / 4) : "about 15 minutes for each hour of it";
     const ok = await ask({
@@ -134,7 +170,9 @@ async function send(path, body) {
   await refresh();
   return j;
 }
-const hide = (s, hidden) => send("/api/home/hide", { path: s.path, hidden });
+async function hide(s, hidden) {
+  for (const p of s.parts.length ? s.parts : [s]) if (!(await send("/api/home/hide", { path: p.path, hidden })).ok) return;
+}
 export const addFolder = path => send("/api/home/folder", path ? { path } : {});
 
 export async function chooseRecording() {
@@ -150,6 +188,43 @@ async function stopRun() {
   await load();
 }
 
+// ---- covers from the user's website ----
+
+const siteDlg = sheet(document.getElementById("site-dialog"));
+const siteEl = document.getElementById("site-address"), siteState = document.getElementById("site-state");
+
+function openSite() {
+  siteEl.value = data.site ? data.site.address : "";
+  siteWrong = "";
+  drawSite();
+  siteDlg.showModal();
+  siteEl.focus();
+}
+let siteWrong = "";
+function drawSite() {
+  const s = data.site;
+  const bad = siteWrong || (s && s.trouble) || "";
+  siteState.className = "ep-note" + (bad ? " bad" : "");
+  siteState.textContent = bad ? bad[0].toUpperCase() + bad.slice(1) + "."
+    : !s ? "" : s.looking ? "Looking through its pages…" : s.shows === 1 ? "It has 1 show with a cover." : "It has " + s.shows + " shows with a cover.";
+}
+siteEl.addEventListener("input", () => { siteWrong = ""; siteState.textContent = ""; });
+document.getElementById("site-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const j = await post("/api/home/site", { address: siteEl.value }).catch(() => ({ ok: false, error: "Hindsight did not answer" }));
+  siteWrong = j.ok ? "" : j.error;
+  if (!j.ok) { drawSite(); return; }
+  if (!siteEl.value.trim()) siteDlg.close();
+  // Until it has looked, so the count and the covers appear as soon as they're known.
+  do {
+    await refresh();
+    drawSite();
+    await new Promise(r => setTimeout(r, 700));
+  } while (S.atHome && data.site && data.site.looking);
+  await refresh();
+  drawSite();
+});
+
 // ---- drawing ----
 
 // Its picture, or a card made from its date and place. Colour goes by place.
@@ -164,7 +239,7 @@ function Art({ s }) {
   </div>`;
 }
 
-const facts = s => [s.venue, s.tracks.length ? count(s.tracks.length) : "", length(s.seconds) || size(s.bytes)].filter(Boolean).join(", ");
+const facts = s => [s.venue, s.parts.length ? s.parts.length + " recordings" : "", s.tracks.length ? count(s.tracks.length) : "", length(s.seconds) || size(s.bytes)].filter(Boolean).join(", ");
 
 function Job({ s }) {
   const live = isLive(s) ? data.live : null;
@@ -175,11 +250,12 @@ function Job({ s }) {
     <div class="job-state">${live
       ? html`${live.paused ? "Paused: Shazam is throttling" : live.done === null ? "Getting ready…" : "Identifying, about " + about(live.seconds_left) + " left"}
           <progress value=${live.done || 0} aria-label="Identified so far"></progress>`
-      : html`${NEEDS[s.stage]}${s.cloud && html`<div class="job-what">In iCloud</div>`}`}</div>
+      : html`${s.parts.length ? (madeFrom(s) ? "Already made into a set" : "Needs joining into one") : NEEDS[s.stage]}${s.cloud && html`<div class="job-what">In iCloud</div>`}`}</div>
     <div class="job-do">
       ${live && html`<button class="tbtn" type="button" onClick=${stopRun}>Stop…</button>`}
       ${!live && s.stage === "new" && html`<button class="xbtn" type="button" title="Not a set: leave it out" aria-label=${"Leave out " + s.title} onClick=${() => hide(s, true)}><${Icon} name="x" /></button>`}
-      <button class=${"tool" + (live ? "" : " primary")} type="button" onClick=${() => open(s)}>${live ? "Watch"
+      <button class=${"tool" + (live || s.parts.length ? "" : " primary")} type="button" onClick=${() => open(s)}>${live ? "Watch"
+        : s.parts.length ? "Recordings…"
         : s.stage === "new" ? "Identify…" : s.stage === "started" ? "Carry on…" : s.stage === "changed" ? "Open" : "Review"}</button>
     </div>
   </li>`;
@@ -189,7 +265,7 @@ function Card({ s, words }) {
   // Which track the search found, when it wasn't the set's own name.
   const heard = words.length ? s.tracks.find(t => words.every(w => fold(t).includes(w))) : null;
   return html`<li class="card">
-    <button type="button" onClick=${() => open(s)} title=${s.name + "\n" + NEEDS[s.stage]}>
+    <button type="button" onClick=${() => open(s)} title=${(s.parts.length ? s.parts.map(p => p.name).join(", ") : s.name) + "\n" + NEEDS[s.stage]}>
       <${Art} s=${s} />
       <b>${s.title}</b><span>${heard || facts(s)}</span>
       ${s.cloud && html`<span class="card-cloud">In iCloud</span>`}
@@ -209,7 +285,10 @@ function Side({ sets, hidden, places }) {
     <h2>Folders</h2>
     ${data.folders.map(f => html`<div key=${f.path} class="folder" title=${f.path}><${Icon} name="folder" /><span>${f.name}${f.missing && html`<small>Not there now</small>`}</span>
       <button class="xbtn" type="button" title="Stop showing this folder's sets" aria-label=${"Stop showing " + f.name} onClick=${() => send("/api/home/folder/remove", { path: f.path })}><${Icon} name="x" /></button></div>`)}
-    <button class="nav" type="button" onClick=${() => addFolder()}><${Icon} name="plus" /><span>Add a folder…</span></button>`;
+    <button class="nav" type="button" onClick=${() => addFolder()}><${Icon} name="plus" /><span>Add a folder…</span></button>
+    <h2>Settings</h2>
+    <button class="nav" type="button" onClick=${() => openPublishSettings()}><${Icon} name="upload" /><span>Publishing…</span></button>
+    <button class="nav" type="button" onClick=${openSite}><${Icon} name="image" /><span>Covers…</span></button>`;
 }
 
 function Sets({ sets, hidden, places }) {
@@ -255,7 +334,7 @@ function draw() {
   // A run on a recording from somewhere else is still in progress.
   const live = data.live;
   if (live && !data.sets.some(isLive)) {
-    sets = [{ path: live.audio, name: live.name, title: live.name, venue: "", date: new Date().toLocaleDateString("sv"), stage: "started", tracks: [], bytes: 0 }, ...sets];
+    sets = [{ path: live.audio, name: live.name, title: live.name, venue: "", date: new Date().toLocaleDateString("sv"), stage: "started", tracks: [], parts: [], bytes: 0 }, ...sets];
   }
   const places = venues(sets);
   if ((view === "hidden" && !hidden.length) || (view.startsWith("venue:") && !places.some(v => "venue:" + v.key === view))) view = "all";

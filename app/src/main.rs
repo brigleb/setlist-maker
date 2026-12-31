@@ -183,7 +183,10 @@ fn main() {
 
     app.run(move |app, event| match event {
         // Its half-made MP3 is a temporary file; a forced quit shouldn't leave it behind.
-        RunEvent::Exit => editor.cancel_export(),
+        RunEvent::Exit => {
+            editor.cancel_export();
+            editor.cancel_publishing();
+        }
         #[cfg(target_os = "macos")]
         RunEvent::Opened { urls } => {
             let paths: Vec<PathBuf> = urls.iter().filter_map(|u| u.to_file_path().ok()).collect();

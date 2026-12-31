@@ -141,6 +141,9 @@ impl Editor {
             "/api/summary" => Reply::ok(json!({"available": self.claude().is_some()})),
             "/api/export" => self.export_info(req),
             "/api/export/job" => self.export_job(),
+            "/api/publish" => self.publish_info(req),
+            "/api/publish/job" => self.publish_job(),
+            "/api/publish/settings" => self.publish_settings(req),
             "/api/versions" => self.versions(req),
             "/api/home" => self.home(),
             "/api/home/art" => self.home_art(req),
@@ -165,10 +168,15 @@ impl Editor {
             "/api/home/folder" => body().and_then(|b| self.add_folder(&b)),
             "/api/home/folder/remove" => body().and_then(|b| self.remove_folder(&b)),
             "/api/home/hide" => body().and_then(|b| self.hide_set(&b)),
+            "/api/home/site" => body().and_then(|b| self.set_site(&b)),
             "/api/home/choose" => Ok(self.choose_recording()),
             "/api/versions/restore" => body().and_then(|b| self.restore(&b)),
             "/api/export/cancel" => Ok(self.stop_export()),
             "/api/export/reveal" => self.reveal_export(),
+            "/api/publish" => body().and_then(|b| self.publish(&b)),
+            "/api/publish/cancel" => Ok(self.stop_publishing()),
+            "/api/publish/settings" => body().and_then(|b| self.save_publish_settings(&b)),
+            "/api/publish/test" => body().and_then(|b| self.test_publish_settings(&b)),
             "/api/upload/path" => return self.upload_path(&req.body),
             "/api/open" => body().and_then(|b| self.open_path(&b)),
             "/api/finish" | "/api/stop" | "/api/resume" => self.steer(path),
@@ -909,6 +917,7 @@ impl Editor {
             self.end_live(end);
         }
         self.cancel_export(); // the page asked
+        self.cancel_publishing();
         (self.config.on_close)();
         Ok(json!({"ok": true}))
     }

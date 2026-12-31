@@ -537,6 +537,7 @@ export function renderCover() {
     : S.coverChoice === undefined && S.coverVersion !== null ? "/api/cover?v=" + S.coverVersion : null;
   document.getElementById("ep-remove").hidden = !src;
   document.getElementById("embed").hidden = !S.canEmbed || S.app;  // the app has Export
+  document.getElementById("publish").hidden = !S.app || S.liveMode || !S.tracks.length;
   document.getElementById("export").hidden = !S.app || S.liveMode || !S.tracks.length;
   // No uploaded cover: the thumb shows the starred track's art, or a
   // placeholder, and the note says what Embed will use instead (#62).

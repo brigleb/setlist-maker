@@ -78,6 +78,14 @@ impl Exports {
         }
     }
 
+    /// The MP3 the last export made, if it finished.
+    pub(crate) fn made(&self) -> Option<PathBuf> {
+        match &*self.job() {
+            Job::Done(m) => Some(m.path.clone()),
+            _ => None,
+        }
+    }
+
     fn running(&self) -> bool {
         matches!(*self.job(), Job::Running { .. })
     }
@@ -94,7 +102,7 @@ struct Order {
     tags: EpisodeTags,
 }
 
-fn file_name(path: &Path) -> String {
+pub(crate) fn file_name(path: &Path) -> String {
     path.file_name()
         .unwrap_or_default()
         .to_string_lossy()
@@ -107,7 +115,7 @@ fn has_extension(path: &Path, of: &[&str]) -> bool {
 }
 
 /// A recording's length: what its header states, read at once, else counted from its packets.
-fn length(path: &Path) -> Option<f64> {
+pub(crate) fn length(path: &Path) -> Option<f64> {
     let decoder = Decoder::open(path).ok()?;
     match decoder.stated_frames() {
         Some(n) => Some(n as f64 / f64::from(decoder.rate())),
@@ -133,7 +141,7 @@ fn source(audio: &Path) -> Option<(PathBuf, f64)> {
 }
 
 /// `name` as a file beside the recording: one plain name, `.mp3` added when it's missing.
-fn target(folder: &Path, name: &str) -> Result<PathBuf, String> {
+pub(crate) fn target(folder: &Path, name: &str) -> Result<PathBuf, String> {
     let name = name.trim();
     let stem = match name
         .len()
@@ -166,7 +174,7 @@ fn already(path: &Path) -> Value {
 }
 
 impl Editor {
-    fn set_audio(&self) -> Result<PathBuf, Reply> {
+    pub(crate) fn set_audio(&self) -> Result<PathBuf, Reply> {
         match &self.state().phase {
             Phase::Live(_) => Err(Reply::error(409, "still identifying")),
             Phase::Empty => Err(Reply::error(409, "no set is open")),

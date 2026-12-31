@@ -80,6 +80,7 @@
       <button id="continue" class="tool" type="button" hidden title="Carry on with the run that stopped early">Continue identifying</button>
       <button id="done" class="tool" type="button">Done</button>
       <button id="export" class="tool" type="button" hidden title="Make the finished MP3: cover, details and chapters (⌘E)">Export…</button>
+      <button id="publish" class="tool" type="button" hidden title="Upload the finished MP3 to your Amazon S3 folder">Publish…</button>
       <button id="save" class="tool primary" type="button" disabled title="Save (⌘S)">Save</button>
     </div>
   </header>
@@ -271,8 +272,64 @@
     </div>
     <div id="ex-done" hidden>
       <div class="ex-made"><svg class="ic" aria-hidden="true"><use href="#i-check-circle"/></svg><div><div id="ex-made"></div><div id="ex-made-sub" class="ep-note"></div></div></div>
-      <div class="ex-foot"><button class="artbtn" type="button" data-close>Close</button><button id="ex-reveal" class="artbtn on" type="button">Show in Finder</button></div>
+      <div class="ex-foot"><button class="artbtn" type="button" data-close>Close</button><button id="ex-reveal" class="artbtn" type="button">Show in Finder</button><button id="ex-publish" class="artbtn on" type="button">Publish…</button></div>
     </div>
+  </dialog>
+  <!-- Publish and its settings (Hindsight only, web/publish.js): one pane shows at a time. -->
+  <dialog id="publish-dialog" class="sheet" aria-labelledby="publish-title">
+    <div class="sheet-head"><h2 id="publish-title">Publish</h2><button class="xbtn" type="button" data-close aria-label="Close" title="Close (Esc)"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <form id="pub-form">
+      <div id="pub-was" class="ep-note" hidden></div>
+      <ul id="pub-checks" aria-label="Last checks"></ul>
+      <button id="pub-export" class="tbtn" type="button" hidden>Export again…</button>
+      <div class="pub-grid">
+        <span>Upload to</span><div class="ex-line"><span id="pub-to"></span><button id="pub-settings" class="tbtn" type="button">Settings…</button></div>
+        <label for="pub-name">Name</label>
+        <div class="ex-line"><input id="pub-name" class="ex-in" type="text" spellcheck="false" autocomplete="off" aria-describedby="pub-state"><span>.mp3</span></div>
+        <span>Address</span><div id="pub-address"></div>
+        <div id="pub-state" class="pub-wide" role="status"></div>
+        <label id="pub-already" class="ex-warn" hidden><input id="pub-replace" type="checkbox"><span id="pub-already-label"></span></label>
+      </div>
+      <div class="ex-foot"><span id="pub-size"></span><button class="artbtn" type="button" data-close>Cancel</button><button id="pub-go" class="artbtn on" type="submit">Upload</button></div>
+    </form>
+    <div id="pub-progress" hidden>
+      <label id="pub-stage" for="pub-bar"></label>
+      <progress id="pub-bar" max="1"></progress>
+      <div class="ep-note">You can close this and keep working. If the connection drops, it carries on from where it was. Nothing shows in the folder until all of it has arrived.</div>
+      <div class="ex-foot"><button id="pub-stop" class="artbtn danger" type="button">Cancel upload</button><button id="pub-hide" class="artbtn on" type="button" data-close>Keep working</button></div>
+    </div>
+    <div id="pub-done" hidden>
+      <div class="ex-made"><svg class="ic" aria-hidden="true"><use href="#i-check-circle"/></svg><div><div id="pub-made"></div><div id="pub-made-at" class="ep-note"></div></div></div>
+      <div id="pub-private" class="ex-warn" hidden></div>
+      <div class="ex-foot"><button class="artbtn" type="button" data-close>Close</button><button id="pub-copy" class="artbtn on" type="button">Copy address</button></div>
+    </div>
+  </dialog>
+  <dialog id="pubset-dialog" class="sheet" aria-labelledby="pubset-title">
+    <div class="sheet-head"><h2 id="pubset-title">Publishing settings</h2><button class="xbtn" type="button" data-close aria-label="Close" title="Close (Esc)"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <form id="ps-form" autocomplete="off">
+      <div class="ep-note">Finished sets are uploaded to one folder on Amazon S3. Hindsight only ever writes to that folder, asks before replacing a file, and never deletes one.</div>
+      <div class="pub-grid">
+        <label for="ps-from">Fill in from</label><input id="ps-from" class="ex-in" type="text" spellcheck="false" autocomplete="off" placeholder="Paste the address of a set that’s already there">
+        <label for="ps-bucket">Bucket</label><input id="ps-bucket" class="ex-in" type="text" spellcheck="false" autocomplete="off" required>
+        <label for="ps-region">Region</label><input id="ps-region" class="ex-in" type="text" spellcheck="false" autocomplete="off" placeholder="us-west-2" required>
+        <label for="ps-folder">Folder</label><input id="ps-folder" class="ex-in" type="text" spellcheck="false" autocomplete="off">
+        <label for="ps-address">Web address</label><input id="ps-address" class="ex-in" type="text" spellcheck="false" autocomplete="off" placeholder="Only if it isn’t the bucket’s own">
+        <label for="ps-key">Access key ID</label><input id="ps-key" class="ex-in" type="text" spellcheck="false" autocomplete="off" required>
+        <label for="ps-secret">Secret key</label><input id="ps-secret" class="ex-in" type="password" autocomplete="off">
+        <div class="pub-wide ep-note">The secret key is kept in your Mac’s Keychain, not in a settings file.</div>
+        <div id="ps-state" class="pub-wide" role="status"></div>
+      </div>
+      <div class="ex-foot"><button id="ps-test" class="artbtn" type="button">Test connection</button><button class="artbtn" type="button" data-close>Cancel</button><button id="ps-save" class="artbtn on" type="submit">Save</button></div>
+    </form>
+  </dialog>
+  <dialog id="site-dialog" class="sheet" aria-labelledby="site-title">
+    <div class="sheet-head"><h2 id="site-title">Covers of past shows</h2><button class="xbtn" type="button" data-close aria-label="Close" title="Close (Esc)"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <form id="site-form" autocomplete="off">
+      <div class="ep-note">When a set has no cover of its own, Hindsight can use the one from your website’s page for the show on that date.</div>
+      <div class="pub-grid"><label for="site-address">Website</label><input id="site-address" class="ex-in" type="text" spellcheck="false" autocomplete="off" placeholder="example.com"></div>
+      <div id="site-state" class="ep-note" role="status"></div>
+      <div class="ex-foot"><button class="artbtn" type="button" data-close>Close</button><button class="artbtn on" type="submit">Save</button></div>
+    </form>
   </dialog>
   <dialog id="ask" class="sheet" aria-labelledby="ask-title">
     <div class="sheet-head"><h2 id="ask-title"></h2><button class="xbtn" type="button" data-close aria-label="Close" title="Close (Esc)"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>

@@ -21,6 +21,7 @@ import { renderTimeline, selectTrack, zoomAll, zoomBy, zoomToTrack } from "./gri
 import { focusSelected, renderList, startEdit } from "./list.js";
 import { save } from "./main.js";
 import { openExport } from "./export.js";
+import { openPublishSettings } from "./publish.js";
 import { openPalette } from "./palette.js";
 import { selectedMenu } from "./commands.js";
 import { clearMulti } from "./selection.js";
@@ -97,6 +98,7 @@ export const KEYMAP = [
   { group: "Set", keys: ["⌘K"], label: "Find a command, a track, or a time like 1:23:45", match: () => false },
   { group: "Set", keys: ["⌘S"], label: "Save", match: () => false },
   { group: "Set", keys: ["⌘E"], label: "Export the MP3 (in the app)", match: () => false },
+  { group: "Set", keys: ["⌘,"], label: "Publishing settings (in the app)", match: () => false },
   { group: "Set", keys: ["⌘Z", "⇧⌘Z"], label: "Undo / redo", match: () => false },
   { group: "Set", keys: ["?"], label: "Show these shortcuts", match: punct(["?"]), run: () => openSheet() },
   { group: "Set", keys: ["Esc"], label: "Close a panel, cancel an edit or a drag, or select just one track again",
@@ -199,6 +201,11 @@ document.addEventListener("keydown", (e) => {
   if (S.app && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "o") {
     e.preventDefault();
     chooseRecording();
+    return;
+  }
+  if (S.app && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key === ",") {
+    e.preventDefault();
+    openPublishSettings();
     return;
   }
   if (S.atHome) {

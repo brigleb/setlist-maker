@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use hindsight_core::model::uploads::MAX_UPLOAD_BYTES;
-use hindsight_editor::{Body, Config, Editor, EndRun, Reply, Request};
+use hindsight_editor::{Body, Config, Editor, EndRun, Remembered, Reply, Request};
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -22,6 +22,10 @@ pub struct Args {
     /// The port; 0 picks a free one.
     #[arg(long, default_value_t = 0)]
     pub port: u16,
+    /// Publishes to this address instead of Amazon S3. Either way the secret key is only
+    /// remembered while this runs, never put in the Keychain.
+    #[arg(long)]
+    pub s3: Option<String>,
 }
 
 /// Whether `host` (the Host header) names this server: a loopback name and exactly `port`.
@@ -45,6 +49,8 @@ pub fn run(args: Args) -> ExitCode {
         }
     };
     config.find_claude = Box::new(|| crate::find_on_path("claude"));
+    config.secrets = Box::new(Remembered::default());
+    config.s3 = args.s3.clone();
     let editor = Editor::new(config);
     if let Some(path) = &args.path
         && let Err(e) = editor.open(path, EndRun::Finish)

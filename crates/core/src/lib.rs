@@ -4,6 +4,8 @@
 //! into a tracklist and says where to probe next (M2). `audio` decodes windows of a recording,
 //! `shazam` fingerprints them and asks Shazam, and `run` drives a whole identification (M3).
 //! `export` makes that MP3 from an uncompressed recording.
+//! `s3` uploads it.
+//! `site` finds past shows' covers on the user's website.
 //! `artwork` finds a track's cover and `chapters` embeds the tracklist in the MP3 (M4).
 
 pub mod artwork;
@@ -13,7 +15,9 @@ pub mod engine;
 pub mod export;
 pub mod model;
 pub mod run;
+pub mod s3;
 pub mod shazam;
+pub mod site;
 pub mod summary;
 
 /// Lowercase hex sha256, the form every cache key and hash on disk takes.
