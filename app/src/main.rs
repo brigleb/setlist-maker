@@ -129,6 +129,11 @@ fn main() {
             panel = panel.set_parent(&w);
         }
         let chosen = match what {
+            Choose::SaveMarkdown(folder, name) => panel
+                .set_directory(folder)
+                .set_file_name(name)
+                .add_filter("Markdown", &["md"])
+                .blocking_save_file(),
             Choose::Folder => panel
                 .set_title("Choose the folder you keep sets in")
                 .blocking_pick_folder(),

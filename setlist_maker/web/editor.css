@@ -693,3 +693,4 @@ body.app #done, body:not(.app) #home-btn { display:none; }
 body.paused #livepill { background:var(--warn); }
 body.paused #livepill::before { animation:none; }
 #gen-summary { margin-top:6px; }
+.page-btns { display:flex; gap:6px; margin-top:6px; }

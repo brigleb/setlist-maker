@@ -57,6 +57,7 @@ export function syncRunControls() {
     }).catch(() => {});
   }
   genBtn.hidden = !(app && S.summaryAvailable && !S.liveMode);
+  for (const id of ["copy-page", "save-page"]) document.getElementById(id).hidden = !app || S.liveMode;
 }
 
 // What should happen to the run that's identifying, asked of the user.

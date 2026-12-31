@@ -14,10 +14,12 @@ use crate::session::Phase;
 use crate::{Editor, Reply, Request};
 
 /// What the system's open panel is asked for.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Choose {
     Folder,
     Recording,
+    /// Where to save a Markdown file, starting from this folder and name.
+    SaveMarkdown(PathBuf, String),
 }
 
 fn path_in(body: &Map<String, Value>) -> Result<PathBuf, Reply> {

@@ -794,6 +794,10 @@ CLI application with the following modules:
     pages, read by their schema.org `startDate` and `image`, looked at once a day and cached in
     `artwork/shows`. The `id3` crate is built without `decode_picture`, so `tag.pictures()` is
     always empty: `library::picture_in()` reads `APIC` itself.
+- **Copy for website / Save as Markdown (the Rust app)**: the description and numbered tracks
+  alone (`to_page_markdown()`, `crates/editor/src/page.rs`), for the user's CMS. It copies through
+  `pbcopy` (`Config.copy`): WebKit refuses `navigator.clipboard` once the page has awaited anything.
+  The set's own `_tracklist.md` is never written this way, since it would lose its markers.
 - **Publishing (the Rust app)** uploads the finished MP3 to the user's folder on Amazon S3:
   `publish.js`, `crates/editor/src/publish.rs`, `crates/core/src/s3.rs` (signing and multipart
   calls, checked against Amazon's published signatures) and `model/publish.rs` (the destination,

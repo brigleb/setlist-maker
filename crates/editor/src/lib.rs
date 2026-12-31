@@ -8,6 +8,7 @@ mod claude;
 mod export;
 mod home;
 mod http;
+mod page;
 mod publish;
 mod range;
 mod routes;
@@ -36,6 +37,8 @@ pub use session::{EndRun, ListenFor, OpenListener, Opening, classify, shazam_lis
 
 use session::Phase;
 
+type CopyText = dyn Fn(&str) -> std::io::Result<()> + Send + Sync;
+
 /// Everything the editor reaches outside itself, so a test can swap any of it.
 pub struct Config {
     /// `corrections.json` and `config.json` (the remembered episode artist).
@@ -63,6 +66,8 @@ pub struct Config {
     pub s3: Option<String>,
     /// Before a dropped upload is tried again, the first time.
     pub s3_retry: Duration,
+    /// Puts text on the clipboard. The webview only lets a page do that straight after a click.
+    pub copy: Box<CopyText>,
     /// Shows a file in Finder.
     pub reveal: Box<dyn Fn(&Path) + Send + Sync>,
 }
@@ -86,6 +91,7 @@ impl Config {
             secrets: Box::new(Keychain),
             s3: None,
             s3_retry: Duration::from_secs(1),
+            copy: Box::new(page::copy),
             reveal: Box::new(|path| {
                 let shown = std::process::Command::new("open")
                     .arg("-R")

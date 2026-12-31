@@ -125,6 +125,7 @@
         <div class="in-lbl">Description</div>
         <textarea id="summary" class="summary" rows="3" aria-label="Set description" placeholder="Add a description for this set…"></textarea>
         <div class="in-btns"><button id="gen-summary" class="tbtn" type="button" hidden title="Ask Claude for a one-paragraph description of the tracklist as saved">Generate</button></div>
+        <div class="in-btns page-btns"><button id="copy-page" class="tbtn" type="button" hidden title="Copy the description and the numbered tracks as Markdown">Copy for website</button><button id="save-page" class="tbtn" type="button" hidden title="Save the description and the numbered tracks as a Markdown file">Save as Markdown…</button></div>
         <div class="in-lbl">Podcast episode</div>
         <section id="episode" aria-label="Podcast episode">
           <div class="ep-row">
@@ -301,7 +302,7 @@
     <div id="pub-done" hidden>
       <div class="ex-made"><svg class="ic" aria-hidden="true"><use href="#i-check-circle"/></svg><div><div id="pub-made"></div><div id="pub-made-at" class="ep-note"></div></div></div>
       <div id="pub-private" class="ex-warn" hidden></div>
-      <div class="ex-foot"><button class="artbtn" type="button" data-close>Close</button><button id="pub-copy" class="artbtn on" type="button">Copy address</button></div>
+      <div class="ex-foot"><button class="artbtn" type="button" data-close>Close</button><button id="pub-copy-page" class="artbtn" type="button" title="Copy the description and the numbered tracks as Markdown">Copy for website</button><button id="pub-copy" class="artbtn on" type="button">Copy address</button></div>
     </div>
   </dialog>
   <dialog id="pubset-dialog" class="sheet" aria-labelledby="pubset-title">

@@ -84,10 +84,10 @@ fn json_object(body: &[u8]) -> Result<Map<String, Value>, BadEdit> {
 }
 
 /// What the routes need to know about the set in the window, copied out of the lock.
-struct Current {
-    tracklist_path: PathBuf,
-    audio: Option<PathBuf>,
-    tracklist: Tracklist,
+pub(crate) struct Current {
+    pub(crate) tracklist_path: PathBuf,
+    pub(crate) audio: Option<PathBuf>,
+    pub(crate) tracklist: Tracklist,
 }
 
 /// What an artwork request asks about: the names, the URL a save would keep, and where the
@@ -165,6 +165,8 @@ impl Editor {
                 json!({"ok": true})
             }),
             "/api/export" => body().and_then(|b| self.export(&b)),
+            "/api/copy" => body().and_then(|b| self.copy_text(&b)),
+            "/api/markdown/save" => self.save_markdown(),
             "/api/home/folder" => body().and_then(|b| self.add_folder(&b)),
             "/api/home/folder/remove" => body().and_then(|b| self.remove_folder(&b)),
             "/api/home/hide" => body().and_then(|b| self.hide_set(&b)),
@@ -189,7 +191,7 @@ impl Editor {
     }
 
     /// The set in the window, live or being edited.
-    fn current(&self) -> Option<Current> {
+    pub(crate) fn current(&self) -> Option<Current> {
         let state = self.state();
         match &state.phase {
             Phase::Empty => None,

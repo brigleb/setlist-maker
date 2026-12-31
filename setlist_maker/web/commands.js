@@ -29,7 +29,7 @@ import { mergeBlocked, mergeInto, mergeSelection, mergeWords, moveStart, restore
   tidyTitles, tidyable } from "./edits.js";
 import { identifyAt, sampleAt } from "./inspector.js";
 import { openExport } from "./export.js";
-import { openPublish, openPublishSettings } from "./publish.js";
+import { copyForWebsite, saveMarkdown, openPublish, openPublishSettings } from "./publish.js";
 import { openVersions } from "./versions.js";
 import { chooseRecording, goHome } from "./home.js";
 import { hasArtwork, setEpisodeCover, showArtwork } from "./artwork.js";
@@ -203,6 +203,8 @@ export const COMMANDS = [
     run: () => { showTab("set"); button("embed").click(); } },
   { id: "export", group: "Set", label: "Export the MP3…", keys: ["⌘E"], when: () => shown("export"), run: () => openExport() },
   { id: "publish", group: "Set", label: "Publish the MP3…", when: () => shown("publish"), run: () => openPublish() },
+  { id: "copy-page", group: "Set", label: "Copy for website: the description and tracks as Markdown", when: () => shown("copy-page"), run: () => copyForWebsite() },
+  { id: "save-page", group: "Set", label: "Save as Markdown…", when: () => shown("save-page"), run: () => saveMarkdown() },
   { id: "publish-settings", group: "Set", label: "Publishing settings…", keys: ["⌘,"], when: () => S.app, run: () => openPublishSettings() },
   { id: "shortcuts", group: "Set", label: "Show the keyboard shortcuts", keys: ["?"], when: () => true, run: () => openSheet() },
   { id: "done", group: "Set", label: "Done: close the editor", when: () => !S.app, run: () => button("done").click() },

@@ -158,6 +158,7 @@ fn fixture_changed(audio_cap: Option<u64>, change: impl FnOnce(&mut Config)) -> 
         audio_cap,
         find_claude: Box::new(|| None),
         choose: Box::new(|_| None),
+        copy: Box::new(|_| Ok(())),
         secrets: Box::new(crate::Remembered::default()),
         s3: None,
         s3_retry: Duration::from_millis(20),
@@ -1211,6 +1212,49 @@ fn home_lists_the_folders_sets_and_the_run_in_the_window() {
     f.post("/api/home/folder/remove", json!({"path": folder}));
     assert_eq!(f.get("/api/home").body_json()["folders"], json!([]));
     assert_eq!(f.get("/api/home/art?path=/etc/hosts").status, 404);
+}
+
+#[test]
+fn a_set_is_copied_and_saved_as_markdown_for_a_web_page() {
+    let copied = Arc::new(Mutex::new(String::new()));
+    let to = Arc::new(Mutex::new(None::<PathBuf>));
+    let (c, t) = (copied.clone(), to.clone());
+    let f = fixture_changed(None, move |config| {
+        config.copy = Box::new(move |text| {
+            *c.lock().unwrap() = text.into();
+            Ok(())
+        });
+        config.choose = Box::new(move |what| {
+            let crate::Choose::SaveMarkdown(folder, name) = what else {
+                panic!("{what:?}");
+            };
+            assert_eq!(name, "set.md");
+            assert!(folder.is_dir());
+            t.lock().unwrap().clone()
+        });
+    });
+    assert_eq!(f.post("/api/copy", json!({})).status, 409, "no set is open");
+    let md = f.sample_set();
+    f.open(&md);
+    assert_eq!(f.tell("/api/copy", json!({}))["ok"], true);
+    let text = copied.lock().unwrap().clone();
+    assert!(text.contains("1. **"), "{text}");
+    assert!(
+        !text.contains("<!--") && !text.contains("# Tracklist"),
+        "{text}"
+    );
+    f.tell("/api/copy", json!({"text": "an address"}));
+    assert_eq!(*copied.lock().unwrap(), "an address");
+
+    let save = || f.tell("/api/markdown/save", json!({}));
+    assert_eq!(save(), json!({"ok": true, "saved": null}));
+    *to.lock().unwrap() = Some(f.path("page.md"));
+    assert_eq!(save()["saved"], "page.md");
+    assert_eq!(fs::read_to_string(f.path("page.md")).unwrap(), text);
+    let own = fs::read(&md).unwrap();
+    *to.lock().unwrap() = Some(f.path("set_tracklist.md"));
+    assert_eq!(save()["ok"], false);
+    assert_eq!(fs::read(&md).unwrap(), own);
 }
 
 #[test]

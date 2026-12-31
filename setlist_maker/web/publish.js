@@ -185,14 +185,27 @@ async function tick() {
 
 $("pub-stop").onclick = () => { $("pub-stop").disabled = true; post("/api/publish/cancel"); };
 $("pub-copy").onclick = async () => {
-  try {
-    await navigator.clipboard.writeText(address);
-    toast("Address copied");
-  } catch {
-    getSelection().selectAllChildren($("pub-made-at"));
-    toast("Press ⌘C to copy the address");
-  }
+  if (await copyText(address)) { toast("Address copied"); return; }
+  getSelection().selectAllChildren($("pub-made-at"));
+  toast("Press ⌘C to copy the address");
 };
+
+// ---- the set as Markdown, for the user's website (crates/editor/src/page.rs) ----
+
+const copyText = text => post("/api/copy", text === undefined ? {} : { text }).then(j => j.ok, () => false);
+export async function copyForWebsite() {
+  if (!(await settle())) return;
+  const ok = await copyText();
+  toast(ok ? "Description and tracks copied" : "Couldn't copy the set", ok ? undefined : { kind: "error" });
+}
+export async function saveMarkdown() {
+  if (!(await settle())) return;
+  const j = await post("/api/markdown/save").catch(() => ({ ok: false, error: "Hindsight did not answer" }));
+  if (!j.ok) toast(j.error[0].toUpperCase() + j.error.slice(1), { kind: "error" });
+  else if (j.saved) toast("Saved " + j.saved);
+}
+$("copy-page").onclick = $("pub-copy-page").onclick = copyForWebsite;
+$("save-page").onclick = saveMarkdown;
 $("pub-export").onclick = () => { dlg.close(); openExport(); };
 $("pub-settings").onclick = () => { dlg.close(); openPublishSettings(openPublish); };
 $("publish").onclick = () => openPublish();

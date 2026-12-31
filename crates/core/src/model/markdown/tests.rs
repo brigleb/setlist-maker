@@ -564,3 +564,22 @@ fn a_whitespace_only_span_is_an_empty_original_not_a_missing_one() {
     assert_eq!(tl.tracks[0].artist, "");
     assert_eq!(tl.tracks[0].original_artist.as_deref(), Some(""));
 }
+
+#[test]
+fn a_web_pages_markdown_is_the_description_and_the_tracks() {
+    let mut merged = Track::new(60, "Blip", "Blip");
+    merged.rejected = true;
+    let mut set = Tracklist {
+        summary: Some(" Warm and slow.\r\n".into()),
+        tracks: vec![
+            Track::new(0, "Altın Gün", "Kesik Çayır"),
+            merged,
+            Track::new(3725, "", ""),
+        ],
+        ..Tracklist::default()
+    };
+    let list = "1. **Altın Gün** - Kesik Çayır (0:00)\n2. *Unidentified* (1:02:05)\n";
+    assert_eq!(set.to_page_markdown(), format!("Warm and slow.\n\n{list}"));
+    set.summary = None;
+    assert_eq!(set.to_page_markdown(), list);
+}

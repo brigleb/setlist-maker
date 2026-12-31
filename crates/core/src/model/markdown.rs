@@ -165,6 +165,22 @@ impl Tracklist {
             lines.push(String::new());
         }
 
+        lines.extend(self.numbered());
+        lines.push(String::new());
+        lines.join("\n")
+    }
+
+    /// The description and the numbered tracks alone, for pasting into a web page: none of what
+    /// the file needs to be read back.
+    pub fn to_page_markdown(&self) -> String {
+        let summary = normalize_newlines(self.summary.as_deref().unwrap_or_default());
+        let parts = [summary.trim().to_string(), self.numbered().join("\n")];
+        let parts: Vec<String> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+        parts.join("\n\n") + "\n"
+    }
+
+    fn numbered(&self) -> Vec<String> {
+        let mut lines = Vec::new();
         // Rejected tracks are left out and the rest renumbered. Written from the stripped
         // values, so a field of only spaces is stored as the empty field it already is rather
         // than surviving one round trip and vanishing on the next.
@@ -183,9 +199,7 @@ impl Tracklist {
                 format!("{n}. **{artist}** - {title} ({time})")
             });
         }
-
-        lines.push(String::new());
-        lines.join("\n")
+        lines
     }
 }
 
